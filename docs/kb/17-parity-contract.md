@@ -61,8 +61,10 @@ $PY android/tools/gen_parity_fixtures.py --check     # :444 main → :447 --chec
 配套硬约束的确切数值（`tests/contract_check.py` 冻结）：`:199-200` `LOOKAHEAD_BYTES == 16MB`、
 `:203` `LOOKAHEAD_PIECES == 60`、`:379-383` `preview.LOOKAHEAD_PIECES` 绑定 scheduler 且取值 60；
 `LOOKAHEAD_PIECES` 在 C21 修复后降级为「块数上限」但仍被 `windowPieces` 引用，常量不许删。
-状态常量冻结面：10 个 `STATE_*` + `DOWNLOAD_STATES`（11 项）+ `BOOTSTRAP_TRACKERS`（5 条 udp）+
-`FALLBACK_TRACKERS`（5 条 http/https），对应夹具四组共 14 条。
+状态常量冻结面：**11 个 `STATE_*`**（QUEUED/META_FETCH/VALIDATE/DOWNLOADING/PAUSED/COMPLETED/STOPPED/FAILED/SEEDING/DELETED/READY，`core/states.py:18-28`）
++ **`DOWNLOAD_STATES`（10 项**，`:31-33`，**不含 READY**——READY 是内部态、不持久化、不进 `tasks()` 快照；`tests/contract_check.py:453` 显式断言 `== 10`）
++ **`BOOTSTRAP_TRACKERS` 5 条 udp** + **`FALLBACK_TRACKERS` 5 条 http/https**，对应夹具四组共 **14 条**（11+1+1+1）。
+（⚠ 2026-10-20 校正：旧版本章把「10 个 `STATE_*` / `DOWNLOAD_STATES` 11 项」写反了。）
 
 # 验证方式
 ```bash

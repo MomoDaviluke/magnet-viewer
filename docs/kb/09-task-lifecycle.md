@@ -1,6 +1,6 @@
 # 09 任务生命周期与预览转正
 
-> 知识单元 ID: `magnet-viewer-09-task-lifecycle` ｜ 层: knowledge ｜ 证据: `core/states.py:1-80`、`core/taskops.py:1-120,300-560`、`core/preview.py:1-320`、`core/registry.py`
+> 知识单元 ID: `magnet-viewer-09-task-lifecycle` ｜ 层: knowledge ｜ 证据: `core/states.py:1-56`、`core/taskops.py:1-120,243-300,380-570`、`core/preview.py:1-320`、`core/registry.py`
 
 # 功能名
 任务状态机 + 任务 CRUD + 预览→下载的「转正」路径。
@@ -19,14 +19,19 @@
    `reg.torrents` 是 `info_hash → TaskRecord` 映射，改动**必须走 `*_locked` 族**（`_dir_index` 依赖 `struct_version`）。
 3. **预览任务**：`PreviewCore`（`core/preview.py`）创建 `.preview/<ih>/` 任务，`upload_mode` + 仅目标文件优先级 4；
    记录预览会话（文件路径、字节偏移、流服务 URL）。同一磁力链重复预览 → 复用既有任务只切焦点。
-4. **转正（promote）**：预览任务转正式下载时——
-   - 保留已下载分块（**不重新校验、不重下**）：靠同一 `info_hash` + 同一 `save_path` 语义迁移
-   - 把 `save_path` 从 `.preview/<ih>/` 迁到 `downloads/<ih>/`，或按 `cache_mode` 决定保留在缓存目录
-   - 全文件优先级恢复默认（不再只 4），解除 `upload_mode`
-   - `request_resume` 让 fastresume 记住新路径
+4. **转正（promote / convert）**：预览任务转正式下载时——`_convert_to_download_locked`（`core/taskops.py:243`），
+   源码 docstring 原文「沿用既有句柄与落盘目录（`.preview/<ih>`，已下载分块零额外下载），仅解除 `upload_mode` 并开始按文件优先级下载」：
+   - 保留已下载分块（**不重新校验、不重下**）：靠同一 `info_hash` + 同一 `save_path` 继续用
+   - **桌面 `save_path` 不变**（仍是 `.preview/<ih>/`）——⚠ 旧版本章写「迁到 `downloads/<ih>/`」是**错的**（2026-10-20 校正）：
+     全仓库 `core/`+`ui/` **没有任何 `shutil.move`/`os.rename`**（已 grep 证实），桌面转换不做目录搬迁
+   - 只是 `rec.download = True` + 恢复文件优先级（不再只 4）+ 解除 `upload_mode`
+   - `request_resume` 让 fastresume 记住该任务（重启后不重新校验）
+   - ⚠ **安卓不同**：安卓转正**会搬目录**（`TaskOps.kt:67-118 planPromote` + `TorrentHandle.moveStorage` → `downloads/<ih>`，并清理空源目录）。
+     两端语义相同（沿用分块零重下）但**落盘位置不同**——判断「转正后文件在哪」必须先分端。
 5. **CRUD 与锁**：`TaskOps`（`core/taskops.py`）——`add`/`remove_task`/`set_focus`/`pause`/`resume`/`stop`。
    出锁再停调度是锁纪律的既定模式（见 [03](03-concurrency-locking.md)）：锁内记 `stop_sched` 标志、出锁调 `scheduler.stop()`。
-6. **目录隔离**：`downloads/<ih>/` 与 `.preview/<ih>/` 两套目录，避免预览缓存与正式下载互相覆盖。
+6. **目录隔离**：`downloads/<ih>/`（`add_task` 新建下载任务的落盘根，`core/taskops.py:147 task_dir`）与 `.preview/<ih>/`（预览任务的落盘根）两套目录。
+   **但转正不会把预览目录搬到 `downloads/`**——convert 后任务仍住在 `.preview/<ih>/`（见上条）。两者隔离的意义是「新建下载」与「先预览看看」不互相覆盖。
 7. **失败态**：`rec.error` 记录归因文案；失败任务保留在列表中可重试，不静默消失。
 
 # 执行
@@ -43,13 +48,13 @@
   PAUSED/STOPPED → DOWNLOADING  恢复（需 handle 仍有效）
   任意 → FAILED              不可恢复错误
 
-转正:
-  promote(rec):
-    确认 rec.result 已就绪（元数据在）
-    save_path: .preview/<ih>/ → downloads/<ih>/（cache_mode=hold 则保留）
-    所有文件 priority 恢复默认；clear upload_mode
-    request_resume(rec)          # 带 info 段的 fastresume
-    状态 → DOWNLOADING
+转正（_convert_to_download_locked, core/taskops.py:243）:
+  确认 rec.result 已就绪（元数据在）
+  rec.download = True；rec.save_path 不变（仍 .preview/<ih>，不搬目录）
+  所有文件 priority 恢复默认；clear upload_mode
+  task_from_result(..., selected=selected_files) 写清单
+  request_resume(rec)          # 带 info 段的 fastresume
+  状态 → DOWNLOADING → activate_download(preserve_files=True)
 ```
 关键方法：`TaskOps.add`、`remove_task`（`:434-476`）、`set_focus`（`:541-550`）、`tasks()`（`:555` 出锁派生）、
 `PreviewCore.start_preview` / `demand_for_path`（`:246-253`）。

@@ -8,7 +8,9 @@
 # 生效条件
 - 程序启动时必须调用一次 `apply_theme(app, mode)`，否则 `QSS` 为空、`BG/ACCENT` 等模块常量为空串（`ui/theme.py:537`）。
 - 主题名必须在注册表里：`THEMES` 只含 `register_theme` 注册过的名字，内置仅 `"light"` / `"dark"`（`ui/theme.py:89`、`:121-122`）。
-- 自定义主题的色板**必须覆盖全部 17 个固定色键**，否则注册即抛 `ValueError`（`ui/theme.py:110-112`）。
+- 自定义主题的色板**必须覆盖全部 21 个键**（17 固定色键 + 4 渲染扩展键），否则注册即抛 `ValueError`（`ui/theme.py:110-112`）。
+  实测只传 17 键 → `ValueError: 主题 'x' 调色板缺键：['alt_row', 'bg_compartment', 'image_bg', 'segment']`
+  （`_REQUIRED_PALETTE_KEYS = frozenset(LIGHT)`，`:93`，而 `LIGHT` 是 21 键 —— **不是 17**，2026-10-20 校正）。
 - 自绘控件必须**绘制时**读模块属性（`import ui.theme as theme` → `theme.SLIDER_SEGMENT`），不得 `from ui.theme import SLIDER_SEGMENT` 固化导入期快照，否则热切换不跟随（`ui/preview_player.py:51-53`）。
 - 主题名值域由 `THEME_MODES = ("light", "dark", "system")`（`ui/theme.py:125`）声明，`DEFAULT_MODE = "light"`（`:126`）；设置下拉的选项就是这三档（`ui/settings_dialog.py:227`），自定义主题名不进下拉（`resolve_mode` 却认，`:496`）。
 - 模块导入时已自带一次基线初始化：`_ACTIVE_MODE = DEFAULT_MODE`、`QSS = qss(LIGHT)`（`ui/theme.py:470-471`）——所以**不调 `apply_theme` 也能跑**，只是永远停在浅色、且 `app.setStyleSheet` 从未被调用。

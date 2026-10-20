@@ -37,6 +37,40 @@
 | 遇到「明明改了却没生效」「字节数一样」类怪事 | [20 坑位档案](20-pitfalls.md) |
 | 照着命令直接干活 | [21 操作手册（Runbook）](21-runbooks.md) |
 | 术语看不懂（ih/转正/尾窗/入口块…） | [22 术语表](22-glossary.md) |
+| 查某个配置项的默认值/生效时机/安卓有没有 | [23 配置项注册表](23-config-registry.md) |
+| 定位「安卓侧某逻辑在哪个文件」 | [24 安卓实现索引](24-android-index.md) |
+| 判断某个改法能不能做（架构约束） | [25 架构决策记录速查](25-adr-cheatsheet.md) |
+| 判断「这个 bug 是已知已修/已知未修/全新」 | [26 已知缺陷与修复史](26-defect-history.md) |
+
+---
+
+## 一·补、2026-10-20 校正与扩充记录
+
+本轮对该 KB 做了**取证式复核**（三名独立核稿 + 主控回源码仲裁），修正 6 类事实错误并新增 4 章：
+
+**已修正的错误**
+
+| 章节 | 原错误 | 真值 |
+|---|---|---|
+| 08 | 类名 `ConfigStore` | `AppConfig`（`core/config.py:146`） |
+| 08 | 配置键 `cache_quota_bytes` / `cache_keep_preview` / `cache_mode` | 不存在；真名 `cache_limit_mb` / `cache_keep_preview` 无 / `preview_cache_mode` |
+| 08 | 默认目录 `<Downloads>/magnet-viewer` | `%TEMP%/magnet_viewer_cache`（`ui/main_window.py:103`） |
+| 08 | 方法 `apply_settings()` 全量重载 | 只有三个：`apply_proxy` / `apply_rate_limit` / `apply_port_mapping` |
+| 08 | 链接 `22-android-porting.md` | 应为 `16-android-port.md` |
+| 09 | 转正时 `save_path` 迁到 `downloads/<ih>/` | **不搬目录**，仍 `.preview/<ih>/`（全仓无 `shutil.move`/`os.rename`） |
+| 09 | 证据行标称 states.py 到第 80 行 | 文件共 **56 行**（`core/states.py:1-56`） |
+| 10 | convert/hold 语义写反 | convert=转正继续缓存（不搬目录）/ hold=冻结暂停 |
+| 10 | 函数 `is_managed`/`safe_clear`/`usage`/`evict`/`promote_path` | 不存在；真名 `guard_ok_for_cleanup`/`clear_cache_contents`/`dir_size_bytes`/`enforce_preview_limit` |
+| 10/11/08 | 测试 `cache_quota_test.py`/`run_all.py`/`proxy_ab_test.py`/`config_test.py` | **均不存在** |
+| 11 | `get_logger(__name__)` | 不存在；`core/logutil.py` 全是模块级函数 |
+| 02 | `fetcher.py` 有 2 个类 | **1 个顶层类** `SessionManager`（`:77`） |
+| 11 | 宽泛捕获「27 处」未分口径 | core/ 27（含 1 处 `BaseException`）；core+ui 共 52 |
+
+**新增章节**：23 配置项注册表（20 键总表 + 安卓 14 键对照）｜ 24 安卓实现索引（59 个 `.kt` 逐类）｜ 25 ADR 速查（7 篇决策/代价/推翻条件）｜ 26 已知缺陷与修复史（P0-P3 + R-编号 + 未修项）。
+
+**权威性声明**：以上修正均为**回源码实测**结论。三名核稿员中有一名的结论（「convert 会迁移到 downloads/」）被主控以
+「全仓 grep 无 `shutil.move`/`os.rename`」+ `core/taskops.py:247-250` docstring 原文**证伪并驳回**——本 KB 一切结论以源码为准。
+
 
 ---
 

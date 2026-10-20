@@ -1,6 +1,6 @@
 # 20 坑位档案（历史坑位与验证铁律）
 
-> 知识单元 ID: `magnet-viewer-20-pitfalls` ｜ 层: knowledge ｜ 证据: `core/metacache.py:242,295`、`core/resume.py:41`、`core/session.py:561-568`、`core/taskstore.py:163-218`、`core/registry.py:113-120,260`、`core/pieceview.py:189`、`core/cache_guard.py:28`、`test_support.py:206`、`README.md:264-331`、`.workbuddy/memory/MEMORY.md`
+> 知识单元 ID: `magnet-viewer-20-pitfalls` ｜ 层: knowledge ｜ 证据: `core/metacache.py:242,295`、`core/resume.py:41`、`core/session.py:561-568`、`core/taskstore.py:175-240,304-311`、`core/registry.py:113-120,260`、`core/pieceview.py:189`、`core/cache_guard.py:28`、`test_support.py:206`、`README.md:264-331`、`.workbuddy/memory/MEMORY.md`
 
 # 功能名
 
@@ -73,11 +73,11 @@
 
 **锁序固定**：`reg.lock` → `scheduler._lock` → `PieceView._lock`。逆序即死锁。
 
-**锁内零 libtorrent**：`with reg.lock` 段内只做纯字典操作与快照，句柄/session 调用一律出锁（`core/fetcher.py:462` 注释、`core/preview.py:176-178` 实践）。正确范式是「锁内取快照 → 出锁做重活 → 重新入锁复核（TOCTOU）」（`core/fetcher.py:462-489`）。
+**锁内零 libtorrent**：`with reg.lock` 段内只做纯字典操作与快照，句柄/session 绑定调用一律出锁（`core/fetcher.py:639-640` 注释「锁内零 libtorrent：只取快照」、`core/preview.py:17-19` 锁纪律；锁外句柄调用见 `core/preview.py:187`）。正确范式是「锁内取快照 → 出锁做重活 → 重新入锁复核（TOCTOU）」。
 
-**落盘不能读活字典引用**：`core/persist.py:163-169` 的 `save_tasks(d.cache_dir, d.tasks_get())` 中 `tasks_get` 是 `lambda: self._tasks` 活引用（`core/fetcher.py:111`）→ 遍历期间被其它线程改就是 `RuntimeError: dictionary changed size during iteration`。正确写法见 `core/persist.py:239-240`：锁内 `dict()` 快照。
+**落盘不能读活字典引用**：`save_tasks` 的入料 `tasks_get()` 是 `lambda: self._tasks` **活引用**（`core/fetcher.py`）→ 遍历期间被其它线程改就是 `RuntimeError: dictionary changed size during iteration`。正确写法见 **`core/persist.py:199-204`**：`with d.lock: snap = {k: dict(v) for k, v in d.tasks_get().items()}` 快照后再 `save_tasks(d.cache_dir, snap)`。
 
-**原子写不是并发安全的**：`core/taskstore.py:163-178` 修复前临时名固定为 `f"{path}.tmp"`，多写者共用 → Windows 主导形态是 `PermissionError [WinError 32]「另一个程序正在使用此文件」`。实测 5 写者 × 30 轮 × 5 重复：旧实现 147-149 次异常 / 150 次写入，5/5 轮不合格；新实现 0 次。后果链条最狠：`core/persist.py:166-169` 的 `except Exception` 把它吞成 `log_warning` → 几乎全部并发落盘静默失败 → `load_tasks` 对损坏/缺失返回空表（`core/taskstore.py:206-218`）→ 用户下次启动任务列表为空。
+**原子写不是并发安全的**：`core/taskstore.py:175-182` 的 `_tmp_path(path)` 生成**唯一临时名**——修复前临时名固定为 `f"{path}.tmp"`，多写者共用 → Windows 主导形态是 `PermissionError [WinError 32]「另一个程序正在使用此文件」`。实测 5 写者 × 30 轮 × 5 重复：旧实现 147-149 次异常 / 150 次写入，5/5 轮不合格；新实现 0 次（修复说明见 `:220-240`）。后果链条（修复前）：`core/persist.py` 的 `except Exception` 把它吞成 `log_warning` → 几乎全部并发落盘静默失败 → `load_tasks`（`core/taskstore.py:304`）对损坏/缺失返回空表（`:307-311`）→ 用户下次启动任务列表为空。
 
 ## 5. 清理与临时目录
 
@@ -131,7 +131,7 @@ grep -F "IncrementalAvailability" build/outputs/mapping/release/mapping.txt
 - **契约自检**：`tests/contract_check.py` 208/208。改 `PreviewScheduler` 签名会拦，需同步基线表 + `docs/contract_snapshot.md`。
 - **跨端夹具**：`gen_parity_fixtures.py --check` 输出 `PARITY OK`（`android/app/src/test/resources/parity/parity.json`，14 组 / 156 条 / 2033 行）。
 - **真句柄度量**：`tests/pieceview_test.py` §D 要求「绑定调用跨规模严格相等」——这是唯一能抓出「位图又被物化」的强判据。
-- **回归套数只增不减**：历史 21→22（+`wait_timeout_test` 58 项）→23（+`pieceview_test` 53 项）→27。新增坑位应新增测试，而不是只写进本档案。
+- **回归套数只增不减**：历史 21→22（+`wait_timeout_test`，实跑 **`OK 74 项`**）→23（+`pieceview_test` **53 项**）→27。新增坑位应新增测试，而不是只写进本档案。
 - **CI 抖动第一处置 = 重跑失败 job**：已观测两例（`local_torrent_test` 磁盘一致性单点败、Android `buildscript kotlin-stdlib 2.2.0` 解析失败），都不是真回归。但重跑前必须确认失败是单点而非连片。
 - **断言面自查**：改断言前 `grep -c "ck.check" tests/*.py` 数总量，再按中文关键词二次搜。
 

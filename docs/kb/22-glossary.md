@@ -62,7 +62,7 @@
 | 纪律 | 单锁归属 | 一份数据只由一把锁保护。`reg.torrents` 归 `TaskRegistry.lock`，别处不得直接改 | `core/registry.py:113,120`、`docs/adr/0001-锁纪律与单锁归属.md` |
 | 纪律 | `*_locked` 纪律 | 后缀 `_locked` 的方法要求**调用方已持锁**，自己不再加锁（`Lock` 不可重入） | `core/registry.py:260`、`core/pieceview.py:189` |
 | 纪律 | 锁序 | `reg.lock` → `scheduler._lock` → `PieceView._lock`，逆序即死锁 | `docs/ARCHITECTURE.md` §三 |
-| 纪律 | 锁内零 libtorrent | `with lock` 段内只做纯字典操作与快照，句柄/session 调用一律出锁 | `core/fetcher.py:462`、`core/preview.py:176-178` |
+| 纪律 | 锁内零 libtorrent | `with lock` 段内只做纯字典操作与快照，句柄/session 调用一律出锁 | `core/fetcher.py:639-640`、`core/preview.py:17-19` |
 | 纪律 | facade | 模块对外的窄接口，UI 只能经它取能力，不能越层 import | `core/fetcher.py`、`docs/adr/0002-fetcher-facade.md` |
 | 纪律 | ADR | 架构决策记录 `docs/adr/0001~0007`。改架构先改 ADR | `docs/adr/` |
 | 纪律 | Wave | 重构批次（Wave 0/1/2/3）：Wave 2 facade 化/协作者拆分，Wave 3 Protocol/配置注册/主题表/metacache 锁修 | `docs/ARCHITECTURE.md` 定稿说明 |

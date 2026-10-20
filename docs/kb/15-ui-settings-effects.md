@@ -17,7 +17,7 @@
 - 主题项取值必须落在 `THEME_MODES = ("light","dark","system")`（`ui/theme.py:125`），下拉用 `findData` 定位、非法值回退 `index 0`（`:226-231`）；保存时 `mode = self.theme.currentData() or "light"` 兜底（`:534-536`）。
 
 # 子功能
-- **对话框骨架**：`__init__(cfg, cache_dir, on_clear_cache, keep_dirs_get)`（`:145-155`），`setMinimumWidth(600)`；`_build_groups()` 建四组 `(g_ui, g_net, g_cache, g_dl)`（`:156`）；内容装进 `QScrollArea`（`:182-184`）并 `_fit_height`（`:437-444`）——屏幕可用高的 `0.92`，下限 `360`。
+- **对话框骨架**：`__init__(cfg, cache_dir, on_clear_cache, keep_dirs_get)`（`:142-154`），`setMinimumWidth(600)`；`_build_groups()` 建四组 `(g_ui, g_net, g_cache, g_dl)`（`:156`）；内容装进 `QScrollArea`（`:182-184`）并 `_fit_height`（`:437-444`）——屏幕可用高的 `0.92`，下限 `360`。
 - **界面组**：主题 `QComboBox` 遍历 `THEME_MODES` + `findData` + 非法回退（`:226-231`），tooltip 三档说明（`:232-236`），行标题「界面主题」+ note「保存后立即生效」（`:237-239`）。
 - **网络组**：代理类型下拉（`:247-253`）；主机/端口（端口 `1..65535`，`:256-263`）；账号/密码（`EchoMode.Password`，`:265-271`）；peer 代理开关（`:273-275`）；`currentIndexChanged → _sync_proxy_state`（`:278`），`_sync_proxy_state` 用 `currentData() != "none"` 才启用其余五控件（`:409-418`）；元数据超时 `QSpinBox range(30, 600)` 秒（`:280-284`）；端口映射（tooltip 写明保存立即生效，`:287-294`）；监听端口（会话启动时固定，需重启，`:296-302`）；额外 tracker（「下次添加任务时生效」，`:304-312`）。
 - **缓存组**：缓存目录输入框 + 浏览按钮，placeholder「留空 = 系统临时目录/magnet_viewer_cache（重启生效）」（`:320-325`）；退出时清理开关（`:327-329`）；预览缓存上限 `QSpinBox range(0, 1048576)` MB + `setSpecialValueText("不限制")`，tooltip「切换预览文件时生效」（`:340-347`）；缓存模式 `QComboBox`（`PREVIEW_CACHE_MODES`，convert=继续缓存 / hold=即暂停，「下次关闭预览时生效」，`:350-361`）。
@@ -33,7 +33,7 @@
 保存：_save()                                          ui/settings_dialog.py:494-537
   ├ 代理类型选了但主机为空 → QMessageBox 拒绝保存        :494-520 区间内
   ├ ensure_cache_dir(cache_dir) 校验
-  ├ 连写 20 条 cfg.set(key, value)                      :520-533
+  ├ 连写 20 条 cfg.set(key, value)                      :512-530
   └ mode = self.theme.currentData() or "light"
      cfg.set("ui_theme", mode)                          :534-535
      apply_theme(QApplication.instance(), str(mode))     :536  ← 主题立即生效
@@ -65,7 +65,7 @@ reg query "HKCU\Software\Bitseed\MagnetViewer" /s | findstr /i "<你的测试口
 - **DPAPI 是用户级加密**：同一台机器换 Windows 用户后旧密文解不开，属预期行为，不是 bug。
 
 ## 复用速查
-- 加一个设置项：① 控件加进对应 `_group_*`，行标题走 `_add_row`；② `_save()` 里加一条 `cfg.set`（现有 20 条之后顺延，`:520-533`）；③ 判断它属四档中的哪一档，写进 `:158-162` 的提示文案；④ 若是密码类，`core/config.py` 的 `set/get` 里挂 `secretbox.protect/unprotect`。
+- 加一个设置项：① 控件加进对应 `_group_*`，行标题走 `_add_row`；② `_save()` 里加一条 `cfg.set`（现有 20 条之后顺延，`:512-530`）；③ 判断它属四档中的哪一档，写进 `:158-162` 的提示文案；④ 若是密码类，`core/config.py` 的 `set/get` 里挂 `secretbox.protect/unprotect`。
 - 让设置热生效：在 `MainWindow._open_settings` 的 `exec() == Accepted` 分支里调对应 `session.apply_*`，不要在对话框内部直接改运行时对象。
 - 要读缓存目录/下载目录：统一走 `core.models.disk_root(cache_dir, save_subdir)`，别手拼。
 - 清理缓存的入口：`_clear_cache`（`:460-492`）已有受管标记守卫，新入口必须复用，别新写 `rmtree`。

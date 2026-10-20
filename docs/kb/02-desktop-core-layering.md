@@ -69,4 +69,5 @@ grep -rnE "^(from|import) core\." ui/ | grep -vE "core\.(models|config|fetcher|l
 - **`fetcher.py` 会持续膨胀**：它是 UI 唯一入口，加子系统最容易顺手写进 fetcher。ADR-0002 定的方向是「瘦 import 面、保持 DI 结构」；新增子系统应自成模块 + facade 薄委托。
 - **`interfaces.py` 的注解必须 `from __future__ import annotations`**，否则运行时求值会把 libtorrent/Qt 拉进纯声明层。
 - **同层 import 不是自由通行证**：`resolver → taskops` 是登记例外，不是先例；新增同层依赖要先论证无环。
-- 历史文档曾把 `fetcher.py` 记成 766 行（审计已证伪），当前实测 891 行 / 2 类；引用行数前先 `wc -l`。
+- 历史文档曾把 `fetcher.py` 记成 766 行（审计已证伪），当前实测 **891 行 / 1 个顶层类**（`SessionManager`，`core/fetcher.py:77`；旧版本章误记为「2 类」，已于 2026-10-20 校正）；引用行数前先 `wc -l`。
+- **模块计数口径**：`core/` 共 **27 个 `.py` 文件**，其中不含 `__init__.py` 的**功能模块 26 个**——本章说「26 个 `.py`」用的是功能模块口径，两者差的就是 `__init__.py`（空文件）。引用「core 有多少模块」时必须说明口径。

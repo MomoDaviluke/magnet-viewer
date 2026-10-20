@@ -20,6 +20,10 @@ dist/
 .coverage.*
 htmlcov/
 
+# 运行时缓存目录（默认缓存目录 magnet_viewer_cache 及测试临时 mv_*）
+/magnet_viewer_cache/
+mv_*
+
 # 编辑器与系统文件
 .idea/
 .vscode/
