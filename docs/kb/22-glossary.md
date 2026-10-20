@@ -55,7 +55,7 @@
 | 流服务 | 503 + `Retry-After` | 数据未就绪或并发超限时的应答：让客户端稍后重试，**不吐零数据** | `core/stream_server.py:210-218` |
 | 流服务 | 渐进服务 | `bytes=X-` 无上界请求的处理：就绪 ≥256KB 即回 206，不等整个区间 | `core/stream_server.py:36 PROGRESSIVE_MIN` |
 | 流服务 | 停滞提前返回 | 就绪前缀连续 10 轮不增长（≈0.5s）即交出，不等满 20s 超时 | `core/stream_server.py:45 STALL_POLLS=10` |
-| 流服务 | 超时链 | `停滞 < 渐进观测 < 服务端等待 < 消费端读超时`，倒挂即必然失败 | `android/.../MagnetScreen.kt:861-862` |
+| 流服务 | 超时链 | `停滞 < 渐进观测 < 服务端等待 < 消费端读超时`，倒挂即必然失败 | `android/app/src/main/java/com/bitseed/magnetviewer/ui/magnet/MagnetScreen.kt:861-862` |
 | 流服务 | `SHUTDOWN_HARD_TIMEOUT_MS` | 关窗硬超时 10s，到点强制关。正常收尾实测约 3.8s | `ui/main_window.py:670` |
 | 诊断 | parity 夹具 | 桌面/安卓共享的行为对照数据，防两端漂移 | `android/app/src/test/resources/parity/parity.json`（2033 行/14 组/156 条） |
 | 诊断 | `diag_*` 探针 | 根目录脚本：`diag_throughput`/`diag_wait_timeout`/`diag_concurrency`/`diag_port_mapping`/`probe_gate_redesign` | 仓库根目录 |
@@ -66,7 +66,7 @@
 | 纪律 | facade | 模块对外的窄接口，UI 只能经它取能力，不能越层 import | `core/fetcher.py`、`docs/adr/0002-fetcher-facade.md` |
 | 纪律 | ADR | 架构决策记录 `docs/adr/0001~0007`。改架构先改 ADR | `docs/adr/` |
 | 纪律 | Wave | 重构批次（Wave 0/1/2/3）：Wave 2 facade 化/协作者拆分，Wave 3 Protocol/配置注册/主题表/metacache 锁修 | `docs/ARCHITECTURE.md` 定稿说明 |
-| 纪律 | `mv_*` 临时目录 | 测试临时目录前缀。泄漏由 `sweep_stale_temp_dirs` 兜底（>24h 才删） | `tests/test_support.py:206` |
+| 纪律 | `mv_*` 临时目录 | 测试临时目录前缀。泄漏由 `sweep_stale_temp_dirs` 兜底（>24h 才删） | `test_support.py:206` |
 | 纪律 | `CLEANUP_KEEP` | 清理缓存的保留名单：`downloads`/`.tasks.json`/`.resume`/`.meta`/`.dht_state`/受管标记 | `core/cache_guard.py:28` |
 | 纪律 | `ck.check` | 测试断言函数，**大量中文文案**。排查断言面必须搜中文 | `tests/` |
 | 纪律 | 契约自检 | `contract_check.py`，208 项。改签名会拦，需同步基线表 | `tests/contract_check.py` |

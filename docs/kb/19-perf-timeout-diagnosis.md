@@ -1,6 +1,6 @@
 # 19 性能与超时诊断（超时链 / 千兆吞吐 / 大块种子）
 
-> 知识单元 ID: `magnet-viewer-19-perf-timeout-diagnosis` ｜ 层: knowledge ｜ 证据: `core/stream_server.py:28-45,84,90,542-558`、`ui/stream_host.py:112,167,286`、`core/session.py:90-249`、`core/scheduler.py:21-36,62,81,373,404`、`core/pieceview.py:48,91,189`、`android/.../stream/StreamServer.kt:704,731,743`、`android/.../ui/magnet/MagnetScreen.kt:861-862`、`plan/07_large_piece_playback_plan.md`、`plan/08_wait_timeout_diagnosis.md`、`plan/09_gate_root_fix_plan.md`、`plan/10_gigabit_throughput_plan.md`、`plan/11_concurrency_risk_analysis.md`、`README.md:264-331`
+> 知识单元 ID: `magnet-viewer-19-perf-timeout-diagnosis` ｜ 层: knowledge ｜ 证据: `core/stream_server.py:28-45,84,90,542-558`、`ui/stream_host.py:112,167,286`、`core/session.py:90-249`、`core/scheduler.py:21-36,62,81,373,404`、`core/pieceview.py:48,91,189`、`android/app/src/main/java/com/bitseed/magnetviewer/stream/StreamServer.kt:704,731,743`、`android/app/src/main/java/com/bitseed/magnetviewer/ui/magnet/MagnetScreen.kt:861-862`、`plan/07_large_piece_playback_plan.md`、`plan/08_wait_timeout_diagnosis.md`、`plan/09_gate_root_fix_plan.md`、`plan/10_gigabit_throughput_plan.md`、`plan/11_concurrency_risk_analysis.md`、`README.md:264-331`
 
 # 功能名
 
@@ -135,7 +135,7 @@
 | 千兆跑不满 | 四项瓶颈逐条排除 | `diag_throughput.py` T1 T5 T6 |
 | 元数据一直拿不到 | 代理配置（第一嫌疑）、DHT 冷启动 | `core/proxycheck.py`、给足 120~150s |
 | 任务列表启动后空了 | `.tasks.json` 并发写静默失败 | `diag_concurrency.py` R-1 |
-| 临时目录堆满 | `mv_*` 泄漏 | `tests/test_support.py:206` `sweep_stale_temp_dirs` |
+| 临时目录堆满 | `mv_*` 泄漏 | `test_support.py:206` `sweep_stale_temp_dirs` |
 
 ## 陷阱
 

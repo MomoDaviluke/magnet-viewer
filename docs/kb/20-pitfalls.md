@@ -1,6 +1,6 @@
 # 20 坑位档案（历史坑位与验证铁律）
 
-> 知识单元 ID: `magnet-viewer-20-pitfalls` ｜ 层: knowledge ｜ 证据: `core/metacache.py:242,295`、`core/resume.py:41`、`core/session.py:561-568`、`core/taskstore.py:163-218`、`core/registry.py:113-120,260`、`core/pieceview.py:189`、`core/cache_guard.py:28`、`tests/test_support.py:206`、`README.md:264-331`、`.workbuddy/memory/MEMORY.md`
+> 知识单元 ID: `magnet-viewer-20-pitfalls` ｜ 层: knowledge ｜ 证据: `core/metacache.py:242,295`、`core/resume.py:41`、`core/session.py:561-568`、`core/taskstore.py:163-218`、`core/registry.py:113-120,260`、`core/pieceview.py:189`、`core/cache_guard.py:28`、`test_support.py:206`、`README.md:264-331`、`.workbuddy/memory/MEMORY.md`
 
 # 功能名
 
@@ -82,7 +82,7 @@
 ## 5. 清理与临时目录
 
 **`mv_*` 临时目录泄漏**：约 20 个测试套件裸用 `tempfile.mkdtemp(prefix="mv_")`，FAIL/SKIP 的提前退出路径来不及清 → 实测一次全量回归净增十余个，曾累积 **100 个 ≈238MB**。
-修法：`tests/test_support.py:206 sweep_stale_temp_dirs(prefix="mv_", max_age_hours=24) -> int`——只删「目录名以 `mv_` 开头 **且** mtime 早于 24h」的目录，单项失败忽略；已在两个运行器入口接线。**不要改成「全删」**，24h 门槛是防止误删正在运行的套件。
+修法：`test_support.py:206 sweep_stale_temp_dirs(prefix="mv_", max_age_hours=24) -> int`——只删「目录名以 `mv_` 开头 **且** mtime 早于 24h」的目录，单项失败忽略；已在两个运行器入口接线。**不要改成「全删」**，24h 门槛是防止误删正在运行的套件。
 
 **`cmd` 内联 `for` + `rd` 会被安全删除守卫拦**，假报「找不到文件」。写 `.bat` 文件执行才可靠。
 
@@ -119,7 +119,7 @@
 ./.venv/Scripts/python.exe diag_concurrency.py          # R-1 原子写并发
 
 # 3) 清理泄漏复验
-./.venv/Scripts/python.exe -c "from tests.test_support import sweep_stale_temp_dirs as s; print(s())"
+./.venv/Scripts/python.exe -c "from test_support import sweep_stale_temp_dirs as s; print(s())"
 
 # 4) APK 验收（不看字节数）
 unzip -p app-release.apk classes*.dex | strings | grep -F "<新功能字符串>"
@@ -154,7 +154,7 @@ grep -F "IncrementalAvailability" build/outputs/mapping/release/mapping.txt
 | 测试超时无输出 | 持锁调自持锁公开方法 | `core/pieceview.py:189` |
 | 路径反查返回旧记录 | 是否绕过 `*_locked` 改 `reg.torrents` | `core/registry.py:203` |
 | 任务列表启动后为空 | `.tasks.json` 并发写 | `core/taskstore.py:175-197` |
-| 临时目录堆满 | `mv_*` 泄漏 | `tests/test_support.py:206` |
+| 临时目录堆满 | `mv_*` 泄漏 | `test_support.py:206` |
 | 用户下载数据被删 | 是否绕过保留名单 | `core/cache_guard.py:28` |
 | 新代码是否入包 | 字节数？无效 | 解 dex / `mapping.txt` |
 

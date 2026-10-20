@@ -68,11 +68,11 @@ gradle.bat :app:assembleRelease -PappVersionName=.. -PappVersionCode=..
 info 段经 `ti.swig().get_info_section()` 逐字节 `at(i)` 提取（`:912`）→ 落盘投递到锁外串行执行器
 `metaCacheWriter`（`:296`）→ 预览调度 → `StreamServer`（仅 127.0.0.1 + `?t=` token）。
 
-确切常量：`METADATA_TIMEOUT_SECONDS = 90`（`core/states/TaskStates.kt:77`）；
+确切常量：`METADATA_TIMEOUT_SECONDS = 90`（`android/app/src/main/java/com/bitseed/magnetviewer/core/states/TaskStates.kt:77`）；
 `DEFAULT_WAIT_TIMEOUT_MS = 20_000`、`DEFAULT_POLL_MS = 50`、`DEFAULT_DEMAND_RENEW_MS = 2_000`、
 `DEFAULT_PROGRESSIVE_MIN_BYTES = 256KB`、`DEFAULT_QUEUE_CAPACITY = 16`、`READ_TIMEOUT_MS = 15_000`、
 `WRITE_IDLE_TIMEOUT_MS = 60_000`、`STALL_POLLS = 10`（`stream/StreamServer.kt:704-744`）；
-播放器读超时 `STREAM_READ_TIMEOUT_MS = 25_000`（`ui/magnet/MagnetScreen.kt:862`，**必须 > 服务端 20s**）；
+播放器读超时 `STREAM_READ_TIMEOUT_MS = 25_000`（`android/app/src/main/java/com/bitseed/magnetviewer/ui/magnet/MagnetScreen.kt:862`，**必须 > 服务端 20s**）；
 开播门控 `PREVIEW_GATE_TIMEOUT_MS = 60_000` + `PREVIEW_GATE_CONTIG_BYTES = 1MB`（`engine/PreviewGate.kt:19,22`）；
 `RESUME_SWEEP_INTERVAL_MS = 60_000`（`engine/BtEngine.kt:3035`）；退出 drain 预算 3000ms（`:593`）。
 
