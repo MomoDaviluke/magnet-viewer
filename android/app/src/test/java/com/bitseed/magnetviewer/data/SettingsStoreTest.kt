@@ -55,7 +55,7 @@ class SettingsStoreTest {
     // （port_mapping=True 开启入站可达——关闭时连不上 NAT 后的 peer，实测是下载
     //   速率第一瓶颈；extra_trackers=False 保持既有 5 条 udp 的行为与相关断言不变）。
     assertTrue("桌面 DEFAULTS: port_mapping = True", d.portMapping)
-    assertFalse("桌面 DEFAULTS: extra_trackers = False", d.extraTrackers)
+    assertTrue("桌面 DEFAULTS: extra_trackers = True", d.extraTrackers)
   }
 
   @Test

@@ -50,9 +50,10 @@ DEFAULTS: dict = {
     "listen_interface": "",        # 出口网卡 IP（多网卡/VPN 环境显式绑定，防
                                    # libtorrent 从虚拟网卡绕行出境）。空 = 0.0.0.0
                                    # 全网卡监听；该值在会话启动时固定，需重启生效。
-    "extra_trackers": False,       # 追加 HTTP/HTTPS 兜底 tracker（UDP 受阻网络的
-                                   # 第二条 peer 发现通道）。默认关闭：无 tr= 的
-                                   # 磁力链仅注入既有 5 条 udp tracker。
+    "extra_trackers": True,        # 追加 HTTP/HTTPS 兜底 tracker（UDP 受阻网络的
+                                   # 第二条 peer 发现通道）。默认开启：国内宽带与移动
+                                   # 网络常对 UDP 限速/丢包，HTTP/HTTPS 通道可显著
+                                   # 提升磁力链元数据解析与 peer 发现成功率。
                                    # 下次添加任务时生效。
 }
 

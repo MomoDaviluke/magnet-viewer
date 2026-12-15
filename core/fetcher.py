@@ -144,7 +144,8 @@ class SessionManager:
             hash_key=registry_hash_key, find_record=self._find_record,
             put_record=self._put_record, record_cls=TaskRecord,
             result_from_torrent_info=resolver_result_from_ti,
-            activate_download=self._activate_download))
+            activate_download=self._activate_download,
+            extra_trackers_get=self._extra_trackers_get))
 
         # 会话核心（阶段 2 抽出）：会话构造/热更新/退出清理/告警循环/看门狗。
         # 与 persist 同一套注入约定：宿主成员（_ses/_running/_thread/…）经
@@ -202,7 +203,8 @@ class SessionManager:
                                 ses_get=lambda: self._ses,
                                 scheduler_get=lambda: self.scheduler,
                                 download_dir=self._download_dir,
-                                on_meta_ready=self._on_metadata_received)
+                                on_meta_ready=self._on_metadata_received,
+                                extra_trackers_get=self._extra_trackers_get)
 
         # 解析编排（阶段 5 抽出）：resolve 两入口 / 换代 / connect_peer /
         # 两条 alert 处理链。emit_* 经本类委托回调（构造顺序无关）。

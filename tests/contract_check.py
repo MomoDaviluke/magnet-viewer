@@ -595,4 +595,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from test_support import isolated_settings
+    with isolated_settings():
+        sys.exit(main())

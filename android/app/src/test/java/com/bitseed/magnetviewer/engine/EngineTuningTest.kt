@@ -41,6 +41,9 @@ class EngineTuningTest {
     assertEquals(64 * 1024, EngineTuning.SEND_BUFFER_LOW_WATERMARK)
     assertTrue(EngineTuning.ANNOUNCE_TO_ALL_TRACKERS)
     assertTrue(EngineTuning.ANNOUNCE_TO_ALL_TIERS)
+    // 第四批（公网/国内宽带吞吐专项）
+    assertEquals(0, EngineTuning.MIXED_MODE_ALGORITHM)
+    assertTrue(EngineTuning.ALLOW_MULTIPLE_CONNECTIONS_PER_IP)
   }
 
   @Test
@@ -70,11 +73,16 @@ class EngineTuningTest {
       EngineTuning.ints["send_buffer_watermark_factor"],
     )
     assertEquals(EngineTuning.SEND_BUFFER_LOW_WATERMARK, EngineTuning.ints["send_buffer_low_watermark"])
+    assertEquals(EngineTuning.MIXED_MODE_ALGORITHM, EngineTuning.ints["mixed_mode_algorithm"])
     assertEquals(EngineTuning.PRIORITIZE_PARTIAL_PIECES, EngineTuning.bools["prioritize_partial_pieces"])
     assertEquals(EngineTuning.DHT_AGGRESSIVE_LOOKUPS, EngineTuning.bools["dht_aggressive_lookups"])
     assertEquals(EngineTuning.PIECE_EXTENT_AFFINITY, EngineTuning.bools["piece_extent_affinity"])
     assertEquals(EngineTuning.ANNOUNCE_TO_ALL_TRACKERS, EngineTuning.bools["announce_to_all_trackers"])
     assertEquals(EngineTuning.ANNOUNCE_TO_ALL_TIERS, EngineTuning.bools["announce_to_all_tiers"])
+    assertEquals(
+      EngineTuning.ALLOW_MULTIPLE_CONNECTIONS_PER_IP,
+      EngineTuning.bools["allow_multiple_connections_per_ip"],
+    )
     assertEquals(
       "键名必须与 BtEngine.intTypeOf 的映射一一对应（漏了会被记日志并跳过）",
       setOf(
@@ -97,6 +105,7 @@ class EngineTuningTest {
         "send_buffer_watermark",
         "send_buffer_watermark_factor",
         "send_buffer_low_watermark",
+        "mixed_mode_algorithm",
       ),
       EngineTuning.ints.keys,
     )
@@ -108,6 +117,7 @@ class EngineTuningTest {
         "piece_extent_affinity",
         "announce_to_all_trackers",
         "announce_to_all_tiers",
+        "allow_multiple_connections_per_ip",
       ),
       EngineTuning.bools.keys,
     )

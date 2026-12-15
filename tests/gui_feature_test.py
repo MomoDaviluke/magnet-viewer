@@ -127,7 +127,7 @@ def main() -> int:
     check(w.input.completer().model() is w._recent_model,
           "completer 使用 _recent_model")
 
-    # 历史测试会写入真实 QSettings（注册表）：先备份，结束后恢复，避免污染用户历史
+    # 历史测试使用临时 QSettings，结束后恢复套件初值
     import json as _json
     from core.config import AppConfig as _AppConfig
     _save_cfg = _AppConfig()
@@ -1947,4 +1947,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from test_support import isolated_settings
+    with isolated_settings():
+        sys.exit(main())

@@ -151,6 +151,14 @@ THROUGHPUT_SETTINGS: dict = {
     "aio_threads": 12,
     "announce_to_all_trackers": True,
     "announce_to_all_tiers": True,
+    # 第四批（2026-10-15 公网/国内宽带吞吐专项）：
+    #   mixed_mode_algorithm 1(peer_proportional)→0(prefer_tcp)：国内家庭宽带与
+    #     Wi-Fi 下 uTP 延迟抖动会触发 peer_proportional 主动压低 TCP 通道速率；
+    #     切 prefer_tcp 可防止高速下载中途断崖式降速。
+    #   allow_multiple_connections_per_ip False→True：允许同出口 IP（运营商
+    #     CGNAT / seedbox 集群）建立多条 peer 连接，扩大有效并发通道。
+    "mixed_mode_algorithm": 0,
+    "allow_multiple_connections_per_ip": True,
 }
 
 
@@ -209,9 +217,18 @@ def _write_error_kind(a) -> str | None:
     return None
 
 
-def _listen_host(listen_interface: str = "") -> str:
-    """解析监听网卡 IP：留空 / 纯空白一律回落 ``0.0.0.0``（= 所有网卡）。"""
-    return str(listen_interface or "").strip() or "0.0.0.0"
+def _listen_interfaces(listen_interface: str, listen_port: int) -> str:
+    """构造 libtorrent ``listen_interfaces`` 字符串。
+
+    - 未显式绑定网卡（空/纯空白）→ 双栈监听 ``0.0.0.0:<port>,[::]:<port>``；
+    - 显式指定出口网卡 IP：IPv6 字面量自动补方括号 ``[ip]:<port>``，IPv4 保持 ``ip:<port>``。
+    """
+    raw = str(listen_interface or "").strip()
+    if not raw:
+        return f"0.0.0.0:{listen_port},[::]:{listen_port}"
+    if ":" in raw and not raw.startswith("["):
+        return f"[{raw}]:{listen_port}"
+    return f"{raw}:{listen_port}"
 
 
 def build_session_settings(listen_port: int, active_downloads: int,
@@ -236,7 +253,7 @@ def build_session_settings(listen_port: int, active_downloads: int,
     —— 顺序有意义，代理设置必须最后写入（它能覆盖 proxy_* 相关键）。
     """
     settings = {
-        "listen_interfaces": f"{_listen_host(listen_interface)}:{listen_port}",
+        "listen_interfaces": _listen_interfaces(listen_interface, listen_port),
         "enable_dht": True,
         "enable_lsd": True,
         "enable_upnp": bool(port_mapping),
@@ -348,9 +365,11 @@ class SessionCore:
             # （会话构造失败时 lt 抛 RuntimeError）。默认端口被占用（如 6881）
             # 会直接崩溃：回退随机端口再试一次
             log_warning("fetcher.start",
-                        f"监听端口 {d.listen_port} 启动失败（{e}），回退随机端口")
-            settings["listen_interfaces"] = \
-                f"{_listen_host(getattr(d, 'listen_interface', ''))}:0"
+                        f"监听端口 {d.listen_port} 启动失败（{e}），回退纯 IPv4 随机端口")
+            raw_iface = str(getattr(d, "listen_interface", "") or "").strip()
+            # 回退用纯 IPv4 0.0.0.0:0（防宿主机禁用 IPv6 时 [::]:0 二次失败）
+            settings["listen_interfaces"] = (
+                _listen_interfaces(raw_iface, 0) if raw_iface else "0.0.0.0:0")
             try:
                 ses = lt.session(settings)
             except (OSError, RuntimeError) as e2:
@@ -653,6 +672,10 @@ class SessionCore:
             rec = d.find_record(a.handle)
             if rec is not None:
                 d.on_metadata_received(rec)
+        elif (getattr(lt, "metadata_failed_alert", None) is not None
+              and isinstance(a, lt.metadata_failed_alert)):
+            # C18 反向对齐安卓：元数据明确失败立即报错，不再白等 90s 看门狗超时
+            self._handle_metadata_failed(a)
         elif isinstance(a, lt.file_completed_alert):
             # 只服务当前任务（预览）的文件完成事件
             rec = d.find_record(a.handle)
@@ -673,6 +696,54 @@ class SessionCore:
             # 阶段 D D1：磁盘满/写失败告警（file_error / storage_failed）。
             # 以前无分支 → 后台满速缓存撞盘时任务静默卡 DOWNLOADING。
             self._handle_write_error(a)
+
+    def _handle_metadata_failed(self, a) -> None:
+        """metadata_failed_alert：区分瞬态坏节点分片与不可恢复错误。
+
+        libtorrent 收到单个恶意/坏 peer 的损坏元数据分片时会发本告警并自动拉黑该
+        peer 继续向其他节点重试——此时绝不能直接 pause 判死，只记告警日志让重试继续；
+        仅在明确不可恢复错误（如 metadata_too_large / invalid info-hash）时才立即终止。
+        """
+        d = self.deps
+        rec = d.find_record(getattr(a, "handle", None))
+        if rec is None:
+            return
+        err = getattr(a, "error", None)
+        reason = err.message() if hasattr(err, "message") else str(err or "未知原因")
+        low = reason.lower()
+        fatal = any(k in low for k in ("too large", "invalid", "mismatch", "corrupt"))
+        if not fatal:
+            log_warning("fetcher.metadata_failed.transient",
+                        f"单节点元数据校验失败（继续从其他节点重试）：{reason}")
+            return
+        msg = f"获取元数据失败：{reason}"
+        is_download = False
+        is_current = False
+        with d.lock:
+            if rec.result is not None or not rec.resolving:
+                return
+            rec.resolving = False
+            rec.resolve_started = 0.0
+            rec.state = STATE_FAILED
+            rec.error = msg
+            is_download = bool(rec.download)
+            is_current = rec is d.current_record()
+            if is_download:
+                key = d.hash_key(rec.handle) if rec.handle is not None else ""
+                if key and key in d.tasks_get():
+                    d.tasks_get()[key]["state"] = STATE_FAILED
+                    d.tasks_get()[key]["error"] = msg
+            if is_current:
+                d.clear_resolving()
+        if rec.handle is not None:
+            try:
+                rec.handle.pause()
+            except RuntimeError as e:
+                log_warning("fetcher.metadata_failed.pause", f"{e}")
+        if is_download:
+            d.persist_tasks()
+        if is_current:
+            d.emit_error(msg)
 
     def _handle_write_error(self, a) -> None:
         """写盘失败告警（磁盘满/权限/IO 错误）→ 归属任务标错。

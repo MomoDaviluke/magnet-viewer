@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 import shutil
 import sys
 import tempfile
@@ -28,6 +29,19 @@ import libtorrent as lt  # noqa: E402
 # --------------------------------------------------------------------------
 # 载荷与种子构造
 # --------------------------------------------------------------------------
+
+@contextmanager
+def isolated_settings():
+    """每套测试共享一个真实的 QSettings 文件，隔离用户注册表及其写权限。"""
+    from unittest.mock import patch
+    from PySide6.QtCore import QSettings
+    with tempfile.TemporaryDirectory() as root:
+        def settings(org, app):
+            return QSettings(os.path.join(root, f"{org}-{app}.ini"), QSettings.IniFormat)
+
+        with patch("core.config.QSettings", settings):
+            yield
+
 
 def build_payload(root: str, files: dict[str, int] | None = None) -> str:
     """构造一个含随机字节文件的目录（默认视频/图片/文本混排），返回目录路径。

@@ -548,6 +548,146 @@
         }
       }
     ],
+    "merge_trackers": [
+      {
+        "expect": [
+          "udp://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce"
+        ],
+        "input": {
+          "existing": [],
+          "extra_trackers": false
+        }
+      },
+      {
+        "expect": [
+          "udp://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce",
+          "http://tracker.opentrackr.org:1337/announce",
+          "https://tracker.opentrackr.org:443/announce",
+          "http://open.tracker.cl:80/announce",
+          "http://tracker.openbittorrent.com:80/announce",
+          "https://tracker.torrent.eu.org:443/announce"
+        ],
+        "input": {
+          "existing": [],
+          "extra_trackers": true
+        }
+      },
+      {
+        "expect": [
+          "udp://custom.tracker.example:1337/announce",
+          "udp://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce"
+        ],
+        "input": {
+          "existing": [
+            "udp://custom.tracker.example:1337/announce"
+          ],
+          "extra_trackers": false
+        }
+      },
+      {
+        "expect": [
+          "udp://custom.tracker.example:1337/announce",
+          "udp://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce",
+          "http://tracker.opentrackr.org:1337/announce",
+          "https://tracker.opentrackr.org:443/announce",
+          "http://open.tracker.cl:80/announce",
+          "http://tracker.openbittorrent.com:80/announce",
+          "https://tracker.torrent.eu.org:443/announce"
+        ],
+        "input": {
+          "existing": [
+            "udp://custom.tracker.example:1337/announce"
+          ],
+          "extra_trackers": true
+        }
+      },
+      {
+        "expect": [
+          "udp://custom.tracker.example:1337/announce",
+          "udp://tracker.opentrackr.org:1337/announce",
+          "http://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce"
+        ],
+        "input": {
+          "existing": [
+            "udp://custom.tracker.example:1337/announce",
+            "udp://tracker.opentrackr.org:1337/announce",
+            "  ",
+            "",
+            "http://tracker.opentrackr.org:1337/announce",
+            "udp://custom.tracker.example:1337/announce"
+          ],
+          "extra_trackers": false
+        }
+      },
+      {
+        "expect": [
+          "udp://custom.tracker.example:1337/announce",
+          "udp://tracker.opentrackr.org:1337/announce",
+          "http://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce",
+          "https://tracker.opentrackr.org:443/announce",
+          "http://open.tracker.cl:80/announce",
+          "http://tracker.openbittorrent.com:80/announce",
+          "https://tracker.torrent.eu.org:443/announce"
+        ],
+        "input": {
+          "existing": [
+            "udp://custom.tracker.example:1337/announce",
+            "udp://tracker.opentrackr.org:1337/announce",
+            "  ",
+            "",
+            "http://tracker.opentrackr.org:1337/announce",
+            "udp://custom.tracker.example:1337/announce"
+          ],
+          "extra_trackers": true
+        }
+      },
+      {
+        "expect": [
+          "udp://custom.tracker.example:1337/announce",
+          "udp://tracker.opentrackr.org:1337/announce",
+          "udp://open.tracker.cl:1337/announce",
+          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://exodus.desync.com:6969/announce",
+          "udp://tracker.torrent.eu.org:451/announce",
+          "http://tracker.opentrackr.org:1337/announce",
+          "https://tracker.opentrackr.org:443/announce",
+          "http://open.tracker.cl:80/announce",
+          "http://tracker.openbittorrent.com:80/announce",
+          "https://tracker.torrent.eu.org:443/announce"
+        ],
+        "input": {
+          "existing": [
+            "  udp://custom.tracker.example:1337/announce  ",
+            "udp://tracker.opentrackr.org:1337/announce"
+          ],
+          "extra_trackers": true
+        }
+      }
+    ],
     "range_available": [
       {
         "expect": true,
@@ -2029,5 +2169,5 @@
     ]
   },
   "generated_by": "android/tools/gen_parity_fixtures.py",
-  "source_sha": "ac260516fa4c475bcfd42d596d8bb74bf77f8711"
+  "source_sha": "e8e85fb5480772912fd42eaba824406c3a9a6cf5"
 }

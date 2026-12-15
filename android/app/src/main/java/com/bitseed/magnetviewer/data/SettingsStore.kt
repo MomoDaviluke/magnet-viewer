@@ -180,14 +180,13 @@ data class AppSettings(
    */
   val portMapping: Boolean = true,
   /**
-   * 追加 HTTP/HTTPS 兜底 tracker（诊断 D-2026-09-18）。默认 false —— 与桌面
-   * `DEFAULTS["extra_trackers"]` 一致：默认路径仍是既有 5 条 udp。
-   * 开启条件：UDP 出站受阻（实测公共 DHT 引导节点 5 个仅 1 个响应），
-   * 且磁力链不带 `tr=` 时 peer 发现只剩 DHT 一条路。
-   * **保存即生效**：加种路径注入 5/10 条，已在跑的任务由
-   * `BtEngine.applyExtraTrackers` 直接追加缺失条目（只做加法，不必重新添加任务）。
+   * 追加 HTTP/HTTPS 兜底 tracker（诊断 D-2026-09-18）。**默认 true**（与桌面
+   * `DEFAULTS["extra_trackers"]` 同步提升）：国内宽带与移动网络下 UDP 出站常受限/
+   * 丢包，默认开启 HTTP/HTTPS 通道可显著提升磁力链元数据解析与 peer 发现成功率。
+   * **保存即生效**：加种路径合并注入，已在跑的任务由 `BtEngine.applyExtraTrackers`
+   * 直接追加缺失条目（只做加法，不必重新添加任务）。
    */
-  val extraTrackers: Boolean = false,
+  val extraTrackers: Boolean = true,
 ) {
 
   /** 值域归一（可反复调用，幂等）。 */

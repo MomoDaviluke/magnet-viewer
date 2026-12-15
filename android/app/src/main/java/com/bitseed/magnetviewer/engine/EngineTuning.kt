@@ -108,6 +108,21 @@ object EngineTuning {
   const val ANNOUNCE_TO_ALL_TRACKERS: Boolean = true
   const val ANNOUNCE_TO_ALL_TIERS: Boolean = true
 
+  // ------------------------------------------------------------ 第四批（公网/国内宽带与移动网吞吐专项）
+
+  /**
+   * TCP/uTP 混合模式算法：0 = `prefer_tcp`（默认 1 = `peer_proportional`）。
+   * Wi-Fi 与国内宽带下 uTP 延迟抖动会触发 `peer_proportional` 压低 TCP 速率；
+   * 切 `prefer_tcp` 可防止高速下载中途断崖式降速（已 javap 核对 libtorrent4j 2.1.0-39 存在）。
+   */
+  const val MIXED_MODE_ALGORITHM: Int = 0
+
+  /**
+   * 允许同出口 IP 多条连接：面对运营商 CGNAT 池或同机房 seedbox 时可获得更多有效通道
+   * （已 javap 核对 libtorrent4j 2.1.0-39 存在）。
+   */
+  const val ALLOW_MULTIPLE_CONNECTIONS_PER_IP: Boolean = true
+
   /**
    * `settings_pack.int_types` 成员名 → 取值（**不含 connections_limit**：它有专用
    * setter `SettingsPack.connectionsLimit()`，随基线设置一起下发，避免两处写同一个键）。
@@ -135,6 +150,8 @@ object EngineTuning {
     "send_buffer_watermark" to SEND_BUFFER_WATERMARK,
     "send_buffer_watermark_factor" to SEND_BUFFER_WATERMARK_FACTOR,
     "send_buffer_low_watermark" to SEND_BUFFER_LOW_WATERMARK,
+    // 第四批（公网/国内宽带吞吐专项）
+    "mixed_mode_algorithm" to MIXED_MODE_ALGORITHM,
   )
 
   /** `settings_pack.bool_types` 成员名 → 取值。 */
@@ -144,6 +161,7 @@ object EngineTuning {
     "piece_extent_affinity" to PIECE_EXTENT_AFFINITY,
     "announce_to_all_trackers" to ANNOUNCE_TO_ALL_TRACKERS,
     "announce_to_all_tiers" to ANNOUNCE_TO_ALL_TIERS,
+    "allow_multiple_connections_per_ip" to ALLOW_MULTIPLE_CONNECTIONS_PER_IP,
   )
 
   /** 调参表摘要（日志用）：写进启动日志，事后能核对「参数真的下发了」。 */

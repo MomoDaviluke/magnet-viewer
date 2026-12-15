@@ -54,3 +54,30 @@ FALLBACK_TRACKERS = [
     "http://tracker.openbittorrent.com:80/announce",
     "https://tracker.torrent.eu.org:443/announce",
 ]
+
+
+def merge_trackers(existing, extra_trackers: bool = False) -> list[str]:
+    """合并磁力链自带 tracker 与公共兜底列表（保序、去重、只做加法）。
+
+    解决历史盲区：旧实现仅在 ``not p.trackers`` 时注入公共 tracker，但大量老
+    磁力链自带 1~2 条已失效的 ``&tr=``，导致一条公共 tracker 都没注入、被迫
+    纯靠冷 DHT 慢爬。现在始终保留原 ``tr=`` 在前，再按 URL 去重追加公共列表。
+    """
+    base = (BOOTSTRAP_TRACKERS + FALLBACK_TRACKERS
+            if extra_trackers else BOOTSTRAP_TRACKERS)
+    if existing is None:
+        raw_existing: list = []
+    elif isinstance(existing, (str, bytes)):
+        raw_existing = [existing.decode("utf-8", "ignore")
+                        if isinstance(existing, bytes) else existing]
+    else:
+        raw_existing = list(existing)
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_existing + list(base):
+        u = str(raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        out.append(u)
+    return out

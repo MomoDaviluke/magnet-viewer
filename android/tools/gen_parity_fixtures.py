@@ -325,6 +325,29 @@ def _build_fallback_trackers() -> list:
              "expect": sorted(core_states.FALLBACK_TRACKERS)}]
 
 
+def _build_merge_trackers() -> list:
+    """跨端 Tracker 合并去重契约：磁力链自带 tr= 优先，追加公共/兜底且去重保序。"""
+    b0 = core_states.BOOTSTRAP_TRACKERS[0]
+    f0 = core_states.FALLBACK_TRACKERS[0]
+    custom = "udp://custom.tracker.example:1337/announce"
+    cases = [
+        {"existing": [], "extra_trackers": False},
+        {"existing": [], "extra_trackers": True},
+        {"existing": [custom], "extra_trackers": False},
+        {"existing": [custom], "extra_trackers": True},
+        {"existing": [custom, b0, "  ", "", f0, custom], "extra_trackers": False},
+        {"existing": [custom, b0, "  ", "", f0, custom], "extra_trackers": True},
+        {"existing": [f"  {custom}  ", b0], "extra_trackers": True},
+    ]
+    return [
+        {
+            "input": c,
+            "expect": core_states.merge_trackers(c["existing"], extra_trackers=c["extra_trackers"]),
+        }
+        for c in cases
+    ]
+
+
 def _build_state_constants() -> list:
     names = sorted(n for n in vars(core_states) if n.startswith("STATE_"))
     return [{"input": {"name": n}, "expect": getattr(core_states, n)} for n in names]
@@ -383,6 +406,7 @@ def build_payload() -> dict:
         "download_states": _build_download_states(),
         "bootstrap_trackers": _build_bootstrap_trackers(),
         "fallback_trackers": _build_fallback_trackers(),
+        "merge_trackers": _build_merge_trackers(),
         "state_constants": _build_state_constants(),
         "lt_proxy_settings": _build_lt_proxy_settings(),
     }

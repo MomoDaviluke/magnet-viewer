@@ -73,5 +73,28 @@ val FALLBACK_TRACKERS: List<String> =
 fun trackersFor(extraTrackers: Boolean): List<String> =
   if (extraTrackers) BOOTSTRAP_TRACKERS + FALLBACK_TRACKERS else BOOTSTRAP_TRACKERS
 
+/**
+ * 合并磁力链自带 tracker 与公共兜底列表（保序、去重、只做加法，对齐桌面 `core.states.merge_trackers`）。
+ *
+ * 解决历史盲区：旧实现仅在 `getTrackers().isNullOrEmpty()` 时注入公共 tracker，但老磁力链
+ * 常自带 1~2 条已失效的 `tr=`，导致零公共 tracker 被注入、被迫纯靠冷 DHT 慢爬。
+ */
+fun mergeTrackers(existing: Collection<String>?, extraTrackers: Boolean): List<String> {
+  val base = trackersFor(extraTrackers)
+  val out = ArrayList<String>((existing?.size ?: 0) + base.size)
+  val seen = HashSet<String>((existing?.size ?: 0) + base.size)
+  if (existing != null) {
+    for (raw in existing) {
+      val u = raw.trim()
+      if (u.isNotEmpty() && seen.add(u)) out.add(u)
+    }
+  }
+  for (raw in base) {
+    val u = raw.trim()
+    if (u.isNotEmpty() && seen.add(u)) out.add(u)
+  }
+  return out
+}
+
 /** 元数据获取超时（秒）：超时判定为资源无做种（桌面 `registry.METADATA_TIMEOUT`）。 */
 const val METADATA_TIMEOUT_SECONDS: Int = 90

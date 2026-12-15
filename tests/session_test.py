@@ -147,6 +147,11 @@ class _FakeLT:
         def __init__(self, handle):
             self.handle = handle
 
+    class metadata_failed_alert:
+        def __init__(self, handle, error=None):
+            self.handle = handle
+            self.error = error
+
     class file_completed_alert:
         def __init__(self, handle, index):
             self.handle = handle
@@ -273,8 +278,8 @@ def section_pure(ck):
         ck.check(mask == 63, f"位掩码合并 6 类告警 = 63（实得 {mask}）")
 
         st = session.build_session_settings(6881, 5)
-        ck.check(st["listen_interfaces"] == "0.0.0.0:6881",
-                 "监听端口按入参构造")
+        ck.check(st["listen_interfaces"] == "0.0.0.0:6881,[::]:6881",
+                 "监听端口按入参构造（IPv4+IPv6 双栈）")
         ck.check(st["enable_dht"] is True and st["enable_lsd"] is True,
                  "DHT/LSD 默认开启（元数据获取依赖）")
         ck.check(st["enable_upnp"] is False and st["enable_natpmp"] is False,
@@ -307,13 +312,21 @@ def section_pure(ck):
                  'listen_interface="192.168.5.4" → listen_interfaces 绑定该 IP')
 
         st5 = session.build_session_settings(6881, 5, listen_interface="   ")
-        ck.check(st5["listen_interfaces"] == "0.0.0.0:6881",
-                 'listen_interface 纯空白 → 回落 "0.0.0.0:6881"')
+        ck.check(st5["listen_interfaces"] == "0.0.0.0:6881,[::]:6881",
+                 'listen_interface 纯空白 → 回落双栈 "0.0.0.0:6881,[::]:6881"')
+
+        st5b = session.build_session_settings(6881, 5, listen_interface="2001:db8::1")
+        ck.check(st5b["listen_interfaces"] == "[2001:db8::1]:6881",
+                 '显式 IPv6 字面量自动补方括号 → "[2001:db8::1]:6881"')
+
+        st5c = session.build_session_settings(6881, 5, listen_interface="[::1]")
+        ck.check(st5c["listen_interfaces"] == "[::1]:6881",
+                 '已带方括号 IPv6 原样拼端口 → "[::1]:6881"')
 
         st6 = session.build_session_settings(6881, 5)
-        ck.check(st6["listen_interfaces"] == "0.0.0.0:6881"
+        ck.check(st6["listen_interfaces"] == "0.0.0.0:6881,[::]:6881"
                  and st6["enable_upnp"] is False and st6["enable_natpmp"] is False,
-                 "守住默认：不传参仍 0.0.0.0:6881 且 upnp/natpmp 关闭")
+                 "守住默认：不传参双栈监听且 upnp/natpmp 关闭")
     finally:
         session.lt = real_lt
 
@@ -348,8 +361,8 @@ def section_start(ck):
         core.start(proxy=None, metadata_timeout=12.5)
         ctor = session.lt._ctor
         ck.check(host["timeout"] == 12.5, "metadata_timeout 传入即应用到宿主")
-        ck.check(ctor.calls[0]["listen_interfaces"] == "0.0.0.0:6881",
-                 "首次按 listen_port 建会话")
+        ck.check(ctor.calls[0]["listen_interfaces"] == "0.0.0.0:6881,[::]:6881",
+                 "首次按 listen_port 建双栈会话")
         ck.check(host["ses"] is ctor.ses, "_ses 经 ses_set 落到宿主")
         ck.check(calls["loaded"] == 1, "任务清单加载恰一次")
         ck.check(len(calls["restore"]) == 2, "逐任务恢复：2 条清单 → 2 次 restore")
@@ -366,7 +379,7 @@ def section_start(ck):
         c2 = session.lt._ctor
         ck.check(len(c2.calls) == 2, "端口占用后重试恰一次")
         ck.check(c2.calls[1]["listen_interfaces"] == "0.0.0.0:0",
-                 "回退随机端口 0.0.0.0:0")
+                 "回退随机端口纯 IPv4 0.0.0.0:0（防无 IPv6 宿主双失败）")
         ck.check(host2["ses"] is c2.ses, "回退后会话仍装配成功")
 
         # B3 单任务 restore 抛异常不阻断启动
@@ -738,6 +751,28 @@ def section_alert_dispatch(ck):
         core.handle_alert(_FakeLT.file_error_alert(FakeHandle("f" * 40)))
         ck.check(calls["errors"] == [] and calls["persist_tasks"] == [],
                  "file_error 迟到告警查无归属：静默丢弃")
+
+        # E10 metadata_failed_alert（C18）：单 peer 坏包不立刻杀任务；不可恢复错误立即 FAILED + pause
+        d, host, calls = make_deps()
+        core = session.SessionCore(d)
+        hm = FakeHandle(IH)
+        rm = TaskRecord(handle=hm, download=False, resolving=True, state=STATE_META_FETCH)
+        host["torrents"][IH] = rm
+        d.current_record = lambda: rm
+        core.handle_alert(_FakeLT.metadata_failed_alert(hm, error=OSError("timed out")))
+        ck.check(rm.state == STATE_META_FETCH and rm.resolving is True and hm.paused == 0,
+                 "metadata_failed 非致命错误：保留解析让 libtorrent 继续向其它 peer 重试")
+        ck.check(calls["errors"] == [], "metadata_failed 非致命错误不弹失败提示")
+
+        core.handle_alert(_FakeLT.metadata_failed_alert(hm, error=OSError("metadata too large")))
+        ck.check(rm.state == STATE_FAILED and rm.resolving is False and hm.paused == 1,
+                 "metadata_failed 不可恢复错误（too large）：立即 FAILED + resolving 归零 + pause")
+        ck.check(len(calls["errors"]) == 1 and "获取元数据失败" in calls["errors"][0],
+                 "metadata_failed 不可恢复错误发射错误提示")
+        # 幂等：重复致命告警不得二次 emit_error / 二次 pause
+        core.handle_alert(_FakeLT.metadata_failed_alert(hm, error=OSError("metadata too large")))
+        ck.check(len(calls["errors"]) == 1 and hm.paused == 1,
+                 "metadata_failed 重复致命告警幂等不重复报错")
     finally:
         session.lt = real_lt
 

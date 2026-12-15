@@ -14,6 +14,7 @@ import com.bitseed.magnetviewer.core.sched.windowPieces
 import com.bitseed.magnetviewer.core.states.BOOTSTRAP_TRACKERS
 import com.bitseed.magnetviewer.core.states.FALLBACK_TRACKERS
 import com.bitseed.magnetviewer.core.states.DOWNLOAD_STATES
+import com.bitseed.magnetviewer.core.states.mergeTrackers
 import com.bitseed.magnetviewer.core.states.STATE_COMPLETED
 import com.bitseed.magnetviewer.core.states.STATE_DELETED
 import com.bitseed.magnetviewer.core.states.STATE_DOWNLOADING
@@ -172,6 +173,17 @@ class DesktopParitySelfCheckTest {
       val name = c.jsonObject["input"]!!.jsonObject["name"]!!.jsonPrimitive.content
       val expect = c.jsonObject["expect"]!!.jsonPrimitive.content
       assertEquals(name, expect, table[name])
+    }
+  }
+
+  @Test
+  fun mergeTrackers_matchesDesktop() {
+    for (c in group("merge_trackers")) {
+      val inp = c.jsonObject["input"]!!.jsonObject
+      val existing = inp["existing"]!!.jsonArray.map { it.jsonPrimitive.content }
+      val extra = inp["extra_trackers"]!!.jsonPrimitive.boolean
+      val expect = c.jsonObject["expect"]!!.jsonArray.map { it.jsonPrimitive.content }
+      assertEquals("mergeTrackers($existing, extra=$extra)", expect, mergeTrackers(existing, extraTrackers = extra))
     }
   }
 

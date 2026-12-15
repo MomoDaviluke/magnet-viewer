@@ -35,7 +35,8 @@ from .persist import save_subdir_of
 from .registry import TaskRecord, TaskRegistry, hash_key, ih_from_params
 from .states import (BOOTSTRAP_TRACKERS, FALLBACK_TRACKERS, STATE_COMPLETED,
                      STATE_DOWNLOADING,
-                     STATE_FAILED, STATE_PAUSED, STATE_READY, STATE_SEEDING)
+                     STATE_FAILED, STATE_PAUSED, STATE_READY, STATE_SEEDING,
+                     merge_trackers)
 from .taskops import TaskOps
 
 
@@ -277,11 +278,10 @@ class ResolverCore:
         save_dir = reg.preview_dir(ih_known or "")
         p.save_path = save_dir
         p.flags |= lt.torrent_flags.upload_mode  # 只取元数据，不下载资源
-        if hasattr(p, "trackers") and not p.trackers:
-            # 无 tr= 的磁力链：默认注入 5 条 udp；开启 extra_trackers 时追加
-            # HTTP/HTTPS 兜底（UDP 出站受阻网络的第二条发现通道）。
-            p.trackers = (BOOTSTRAP_TRACKERS + FALLBACK_TRACKERS
-                          if self._extra_trackers() else BOOTSTRAP_TRACKERS)
+        if hasattr(p, "trackers"):
+            # 始终保留磁力链自带 tr=，并去重追加公共兜底 tracker（避免带 1~2 条
+            # 失效 tr= 的老磁力链完全跳过公共 tracker 注入）
+            p.trackers = merge_trackers(p.trackers, self._extra_trackers())
         # 性能专项 P-1（最大瓶颈）：元数据缓存命中 → 直接注入 torrent_info，
         # 整段 DHT 查找 + ut_metadata 握手被跳过。add_torrent 后
         # handle.torrent_file() 立即可用，下面的「已就绪快路径」随即回调

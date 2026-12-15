@@ -26,7 +26,8 @@ from .parser import is_torrent_path
 from .resume import resume_path, write_resume
 from .states import (BOOTSTRAP_TRACKERS, DOWNLOAD_STATES, STATE_COMPLETED,
                      STATE_DOWNLOADING, STATE_FAILED, STATE_META_FETCH,
-                     STATE_PAUSED, STATE_QUEUED, STATE_STOPPED, STATE_VALIDATE)
+                     STATE_PAUSED, STATE_QUEUED, STATE_STOPPED, STATE_VALIDATE,
+                     merge_trackers)
 from .taskstore import normalize_info_hash, save_tasks
 
 
@@ -151,6 +152,7 @@ class PersistDeps:
     record_cls: type                      # TaskRecord 构造器（duck typing 免环）
     result_from_torrent_info: Callable[[Any, str], Any]
     activate_download: Callable[[Any], None]
+    extra_trackers_get: Callable[[], bool] | None = None
 
 
 class TaskPersistence:
@@ -352,8 +354,14 @@ class TaskPersistence:
                             f"{ih[:12]}… fastresume 损坏，静默全新加入：{e}")
                 rd = None
         try:
-            if source.startswith("magnet:"):
+            if source.lower().startswith("magnet:"):
                 p = lt.parse_magnet_uri(source)
+                extra = False
+                if d.extra_trackers_get is not None:
+                    try:
+                        extra = bool(d.extra_trackers_get())
+                    except Exception as e:
+                        log_warning("persist.extra_trackers", f"{e}")
                 if rd:
                     atp = rd                       # 官方装载：含 info-hash + pieces
                     atp.save_path = save_path
@@ -364,16 +372,27 @@ class TaskPersistence:
                     # 这条分支才第一次被走到，等于把旧隐患暴露了出来。
                     if getattr(atp, "ti", None) is None:
                         atp.url = source
+                    if hasattr(atp, "trackers"):
+                        existing_trs = list(getattr(atp, "trackers", None) or []) + list(getattr(p, "trackers", None) or [])
+                        atp.trackers = merge_trackers(existing_trs, extra)
                 else:
                     atp = p
                     atp.save_path = save_path
-                    if hasattr(atp, "trackers") and not atp.trackers:
-                        atp.trackers = BOOTSTRAP_TRACKERS
+                    if hasattr(atp, "trackers"):
+                        atp.trackers = merge_trackers(atp.trackers, extra)
             elif is_torrent_path(source) and os.path.isfile(source):
                 ti = lt.torrent_info(source)
                 atp = rd if rd else lt.add_torrent_params()
                 atp.ti = ti
                 atp.save_path = save_path
+                if hasattr(atp, "trackers"):
+                    extra = False
+                    if d.extra_trackers_get is not None:
+                        try:
+                            extra = bool(d.extra_trackers_get())
+                        except Exception as e:
+                            log_warning("persist.extra_trackers", f"{e}")
+                    atp.trackers = merge_trackers(atp.trackers, extra)
             else:
                 t["state"] = STATE_FAILED
                 t["error"] = "重启恢复失败：来源不可用"
@@ -399,7 +418,9 @@ class TaskPersistence:
         if getattr(atp, "ti", None) is None and not has_rd:
             ti = load_torrent_info(self.deps.cache_dir, ih)
             if ti is not None:
-                atp = params_from_ti(ti, save_path)
+                preserved_trackers = (list(atp.trackers)
+                                      if hasattr(atp, "trackers") and atp.trackers else None)
+                atp = params_from_ti(ti, save_path, trackers=preserved_trackers)
         ses = d.ses_get()
         try:
             handle = ses.add_torrent(atp)

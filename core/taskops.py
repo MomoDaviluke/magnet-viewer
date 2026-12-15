@@ -40,7 +40,7 @@ from .registry import (TaskRecord, TaskRegistry, hash_key, ih_from_params)
 from .resume import resume_path
 from .states import (BOOTSTRAP_TRACKERS, STATE_COMPLETED, STATE_DOWNLOADING,
                      STATE_META_FETCH, STATE_PAUSED, STATE_QUEUED,
-                     STATE_STOPPED, STATE_VALIDATE)
+                     STATE_STOPPED, STATE_VALIDATE, merge_trackers)
 from .taskstore import task_from_result, upsert_task
 
 
@@ -67,7 +67,8 @@ class TaskOps:
                  ses_get: Callable[[], Any],
                  scheduler_get: Callable[[], Any],
                  download_dir: str,
-                 on_meta_ready: Callable[[TaskRecord], None] | None = None):
+                 on_meta_ready: Callable[[TaskRecord], None] | None = None,
+                 extra_trackers_get: Callable[[], bool] | None = None):
         self.reg = reg
         self.persist = persist
         self._ses_get = ses_get
@@ -77,6 +78,16 @@ class TaskOps:
         # 任务直接推进到「元数据就绪」（等价于 resolver.on_metadata_received）。
         # 缺省 None = 基线行为（缓存命中也照旧等 META_FETCH 告警）。
         self._on_meta_ready = on_meta_ready
+        self._extra_trackers_get = extra_trackers_get
+
+    def _extra_trackers(self) -> bool:
+        if not self._extra_trackers_get:
+            return False
+        try:
+            return bool(self._extra_trackers_get())
+        except Exception as e:
+            log_warning("taskops.extra_trackers", f"读取兜底 tracker 配置失败：{e}")
+            return False
 
     # ---------- 添加 ----------
 
@@ -160,8 +171,8 @@ class TaskOps:
         save_dir = self.task_dir(key, save_subdir)
         os.makedirs(save_dir, exist_ok=True)
         p.save_path = save_dir
-        if hasattr(p, "trackers") and not p.trackers:
-            p.trackers = BOOTSTRAP_TRACKERS
+        if hasattr(p, "trackers"):
+            p.trackers = merge_trackers(p.trackers, self._extra_trackers())
         # 性能专项 P-1d：元数据缓存命中 → 注入 ti，任务跳过 META_FETCH。
         # 注意：带 ti 的 add_torrent **不会**再发 metadata_received_alert，
         # 因此必须在注册后手动驱动一次「元数据就绪」（见下方 _on_meta_ready）。

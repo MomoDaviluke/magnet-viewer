@@ -8,6 +8,7 @@ import com.bitseed.magnetviewer.core.model.TorrentFile
 import com.bitseed.magnetviewer.core.model.safeRelPath
 import com.bitseed.magnetviewer.core.normalizePreviewCacheMode
 import com.bitseed.magnetviewer.core.states.METADATA_TIMEOUT_SECONDS
+import com.bitseed.magnetviewer.core.states.mergeTrackers
 import com.bitseed.magnetviewer.core.states.trackersFor
 import com.bitseed.magnetviewer.core.states.STATE_COMPLETED
 import com.bitseed.magnetviewer.data.AppLog
@@ -322,10 +323,20 @@ class BtEngine(private val listener: Listener) : EngineControl {
   @Volatile private var lastPortMapping: Boolean = true
 
   /**
-   * 兜底 tracker 开关（诊断 D-2026-09-18）：**加种时**决定注入 5 条还是 10 条
-   * （见 [trackersFor]），运行中经 [applyExtraTrackers] 追加到现有句柄。
+   * 兜底 tracker 开关（诊断 D-2026-09-18）：**加种时**决定合并 5 条还是 10 条
+   * （见 [mergeTrackers]），运行中经 [applyExtraTrackers] 追加到现有句柄。
+   * 默认 true：与桌面及 SettingsStore 同步提升，国内宽带/移动网络下默认启用 HTTPS 通道。
    */
-  @Volatile private var lastExtraTrackers: Boolean = false
+  @Volatile private var lastExtraTrackers: Boolean = true
+
+  /** 上次由 PIECE_FINISHED 事件触发调度滚窗的时刻（毫秒，节流 ≥150ms 防高频抖动）。 */
+  @Volatile private var lastPieceTickMs: Long = 0L
+
+  /** 异步滚窗执行器（独立 daemon 线程）：绝不在 libtorrent alert 线程直接回查 JNI 阻塞关键告警。 */
+  private val pieceTickScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+  private val pieceTickExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+    Thread(r, "preview-piece-tick").apply { isDaemon = true }
+  }
 
   /** 预览缓存模式：`convert`（默认，桌面 config 默认值）/ `hold`；只由 setPreviewCacheMode 改。 */
   @Volatile private var cacheMode: String = PREVIEW_CACHE_CONVERT
@@ -365,6 +376,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
           // 转正（moveStorage）的回执：搬运完成/失败都要能在日志里看见
           AlertType.STORAGE_MOVED.swig(),
           AlertType.STORAGE_MOVED_FAILED.swig(),
+          // 高速边下边播：分块落盘即节流推进调度窗口（不必干等 700ms UI 轮询）
+          AlertType.PIECE_FINISHED.swig(),
         )
 
       override fun alert(alert: Alert<*>?) {
@@ -449,6 +462,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
       "send_buffer_watermark_factor" ->
         org.libtorrent4j.swig.settings_pack.int_types.send_buffer_watermark_factor
       "send_buffer_low_watermark" -> org.libtorrent4j.swig.settings_pack.int_types.send_buffer_low_watermark
+      // 第四批（公网/国内宽带吞吐专项）
+      "mixed_mode_algorithm" -> org.libtorrent4j.swig.settings_pack.int_types.mixed_mode_algorithm
       else -> null
     }
 
@@ -466,6 +481,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
         org.libtorrent4j.swig.settings_pack.bool_types.announce_to_all_trackers
       "announce_to_all_tiers" ->
         org.libtorrent4j.swig.settings_pack.bool_types.announce_to_all_tiers
+      // 第四批（公网/国内宽带吞吐专项）
+      "allow_multiple_connections_per_ip" ->
+        org.libtorrent4j.swig.settings_pack.bool_types.allow_multiple_connections_per_ip
       else -> null
     }
 
@@ -542,6 +560,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         settings.setBoolean(
           org.libtorrent4j.swig.settings_pack.bool_types.enable_natpmp.swigValue(), pm.enableNatpmp
         )
+        // 随机端口回退只用纯 IPv4 0.0.0.0:0，确保在禁用 IPv6 的系统/容器上也能稳定启动
         settings.listenInterfaces("0.0.0.0:0")
         // 回退分支同样下发多节点 bootstrap（与主分支同源，避免两处漂移）
         settings.setDhtBootstrapNodes(DHT_BOOTSTRAP_NODES)
@@ -682,6 +701,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       listener.onStatus("会话关闭异常：" + (e.message ?: e.javaClass.simpleName))
     } finally {
       started = false
+      runCatching { pieceTickExecutor.shutdownNow() }
       currentHandle = null
       currentResult = null
       previewFile = null
@@ -759,7 +779,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
     }
     return try {
       atp.setSavePath(dir.path)
-      if (atp.getTrackers().isNullOrEmpty()) atp.setTrackers(trackersFor(lastExtraTrackers))
+      // 始终保留磁力链自带 tr=，并去重追加公共兜底 tracker（防老磁力链带失效 tr= 时零注入）
+      atp.setTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers))
       // 只解析不下载：upload_mode + 「所有文件默认 dont_download」
       atp.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
       // 性能专项 P-1：元数据缓存命中 → 直接注入 torrent_info，整段 DHT 查找 +
@@ -776,7 +797,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         log("元数据缓存注入未成功（${ec.getMessage()}）：摘掉缓存退回基线路径重试")
         val fallback = AddTorrentParams.parseMagnetUri(uri)
         fallback.setSavePath(dir.path)
-        if (fallback.getTrackers().isNullOrEmpty()) fallback.setTrackers(trackersFor(lastExtraTrackers))
+        fallback.setTrackers(mergeTrackers(fallback.getTrackers(), lastExtraTrackers))
         fallback.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
         ec = ErrorCode(org.libtorrent4j.swig.error_code())
         h = SessionHandle(manager.swig()).addTorrent(fallback, ec)
@@ -1044,6 +1065,25 @@ class BtEngine(private val listener: Listener) : EngineControl {
         val msg = "转正搬运失败（storage_moved_failed）：" + (err?.getMessage() ?: "未知原因")
         log(msg)
         listener.onStatus(msg)
+      }
+      AlertType.PIECE_FINISHED -> {
+        // 高速下载事件驱动滚窗：仅在预览活跃时节流卸载到独立线程，绝不阻塞 alert 线程
+        if (scheduler.active && !scheduler.paused && !scheduler.released) {
+          val now = System.currentTimeMillis()
+          if (now - lastPieceTickMs >= PIECE_TICK_THROTTLE_MS && pieceTickScheduled.compareAndSet(false, true)) {
+            lastPieceTickMs = now
+            runCatching {
+              pieceTickExecutor.execute {
+                try {
+                  if (scheduler.active && !scheduler.paused && !scheduler.released) scheduler.tick()
+                } catch (_: Throwable) {
+                } finally {
+                  pieceTickScheduled.set(false)
+                }
+              }
+            }.onFailure { pieceTickScheduled.set(false) }
+          }
+        }
       }
       else -> {
         // 其余告警不参与本 demo 的状态机
@@ -1383,6 +1423,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       val atp = resume ?: AddTorrentParams()
       atp.setTorrentInfo(ti)
       atp.setSavePath(dir.path)
+      atp.setTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers))
       return RestoreParams(atp, metaInjected = false)
     }
     val magnet =
@@ -1394,11 +1435,11 @@ class BtEngine(private val listener: Listener) : EngineControl {
       } ?: return null
     val atp = resume ?: magnet
     atp.setSavePath(dir.path)
-    val trackers = atp.getTrackers()
-    if (trackers.isNullOrEmpty()) {
-      val fromMagnet = magnet.getTrackers()
-      atp.setTrackers(if (fromMagnet.isNullOrEmpty()) trackersFor(lastExtraTrackers) else fromMagnet)
-    }
+    // 始终合并保留既有/磁力链 tr= 并追加公共兜底 tracker（不再因非空而漏网）
+    val combinedExisting = ArrayList<String>()
+    atp.getTrackers()?.let { combinedExisting.addAll(it) }
+    magnet.getTrackers()?.let { combinedExisting.addAll(it) }
+    atp.setTrackers(mergeTrackers(combinedExisting, lastExtraTrackers))
     if (resume != null) {
       val peers = magnet.peers()
       if (!peers.isNullOrEmpty()) atp.peers(peers)
@@ -3026,7 +3067,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   private companion object {
     const val TAG = "MagnetViewer"
-    const val LISTEN_INTERFACES = "0.0.0.0:6881"
+    /** IPv4 + IPv6 双栈监听：国内 4G/5G 与宽带 IPv6 公网直达，大幅提升 NAT 穿透与可连 Peer 数。 */
+    const val LISTEN_INTERFACES = "0.0.0.0:6881,[::]:6881"
+    const val PIECE_TICK_THROTTLE_MS = 150L
     const val MAX_METADATA_SIZE = 8 * 1024 * 1024
     const val SHA1_HEX_LEN = 40
     const val MAX_LOGGED_FILES = 8

@@ -45,9 +45,9 @@ try:
     from core.parser import bdecode, bencode
     from core.persist import PersistDeps, TaskPersistence
     from core.resume import RESUME_SUBDIR, resume_dir, resume_path, write_resume
-    from core.states import (BOOTSTRAP_TRACKERS, STATE_COMPLETED,
-                             STATE_DOWNLOADING, STATE_FAILED, STATE_META_FETCH,
-                             STATE_PAUSED, STATE_STOPPED)
+    from core.states import (BOOTSTRAP_TRACKERS, FALLBACK_TRACKERS,
+                             STATE_COMPLETED, STATE_DOWNLOADING, STATE_FAILED,
+                             STATE_META_FETCH, STATE_PAUSED, STATE_STOPPED)
     from core.taskstore import load_tasks
 except ImportError as e:    # 依赖缺失（模块/导出不存在）：显式 SKIP；
                             # 语法错误/逻辑错误不是 ImportError，会正常冒泡为失败
@@ -670,6 +670,41 @@ def section_restore(ck: ts.Checker) -> None:
                      "restore：落盘目录无法创建 → 标记 FAILED 且不抛")
             ck.check("重启恢复失败" in t.get("error", ""),
                      "restore：目录冲突原因写回清单（UI 可见）")
+
+    # 10) .meta 缓存命中 + extra_trackers=True：不覆盖磁力链/公共/兜底 tracker
+    with ts.WorkSpace(prefix="mv_persist_r10_") as ws:
+        from core.metacache import encode_meta, write_meta
+        ts.build_payload(ws.payload, {"clip.bin": 32 * 1024})
+        tpath = write_torrent_file(ws.payload, os.path.join(ws.root, "clip.torrent"))
+        ti = lt.torrent_info(tpath)
+        ih_meta = str(ti.info_hash())
+        blob = encode_meta(ti)
+        ck.check(blob is not None and write_meta(ws.cache, ih_meta, blob) is not None,
+                 "restore：测试夹具写入 .meta 缓存成功")
+        custom_tr = "udp://custom.meta.tracker:1337/announce"
+        mag = f"magnet:?xt=urn:btih:{ih_meta}&tr={custom_tr}"
+        ses = FakeSession(has_meta=True)
+        deps, ctx = make_deps(ws, ses=ses)
+        deps.extra_trackers_get = lambda: True
+        ok = TaskPersistence(deps).restore_task(task_dict(info_hash=ih_meta, source=mag))
+        ck.check(ok is True and ses.added, "restore：.meta 缓存命中恢复成功")
+        trs = list(ses.added[0].trackers)
+        ck.check(custom_tr in trs and all(u in trs for u in BOOTSTRAP_TRACKERS)
+                 and all(u in trs for u in FALLBACK_TRACKERS),
+                 "restore：.meta 缓存命中时保留磁力链自带 tr= 并合并 BOOTSTRAP + FALLBACK tracker")
+
+    # 11) 本地 .torrent 来源 + extra_trackers=True：合并公共/兜底 tracker
+    with ts.WorkSpace(prefix="mv_persist_r11_") as ws:
+        ts.build_payload(ws.payload, {"t2.bin": 32 * 1024})
+        tpath = write_torrent_file(ws.payload, os.path.join(ws.root, "t2.torrent"))
+        ses = FakeSession(has_meta=True)
+        deps, ctx = make_deps(ws, ses=ses)
+        deps.extra_trackers_get = lambda: True
+        ok = TaskPersistence(deps).restore_task(task_dict(source=tpath))
+        trs = list(ses.added[0].trackers) if ses.added else []
+        ck.check(ok is True and all(u in trs for u in BOOTSTRAP_TRACKERS)
+                 and all(u in trs for u in FALLBACK_TRACKERS),
+                 "restore：.torrent 分支同样合并 BOOTSTRAP + FALLBACK tracker")
 
 
 # --------------------------------------------------------------------------
