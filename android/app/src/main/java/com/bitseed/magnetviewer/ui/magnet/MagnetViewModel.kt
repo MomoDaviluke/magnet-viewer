@@ -2,6 +2,10 @@ package com.bitseed.magnetviewer.ui.magnet
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bitseed.magnetviewer.IncomingLink
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bitseed.magnetviewer.core.model.ParseResult
@@ -27,7 +31,6 @@ import com.bitseed.magnetviewer.data.taskFromResult
 import com.bitseed.magnetviewer.data.upsertTask
 import com.bitseed.magnetviewer.engine.BtEngine
 import com.bitseed.magnetviewer.engine.PARSE_ONLY_NO_SELECTION_NOTE
-import com.bitseed.magnetviewer.engine.ProxyConfig
 import com.bitseed.magnetviewer.engine.ProxyDecision
 import com.bitseed.magnetviewer.engine.StallWatch
 import com.bitseed.magnetviewer.engine.TaskSnapshot
@@ -69,6 +72,10 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
 
   private var watchdog: Job? = null
   private var pollJob: Job? = null
+  var settingsReady by mutableStateOf(false)
+    private set
+  private var importJob: Job? = null
+  private var persistenceStarted = false
   private var settingsJob: Job? = null
 
   /** 下载停滞看门狗（C-01）：每秒采样已下载字节与 peer 数，产出 `stallNote`。 */
@@ -206,7 +213,6 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   init {
     startPolling()
     observeSettings()
-    persistence.start()
     loadHistoryAsync()
   }
 
@@ -261,7 +267,10 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   }
 
   /** 接收系统外部唤起（浏览器 magnet: 链接或本地 .torrent Uri）；返回是否合法启动解析。 */
-  fun handleIncomingLink(magnetUri: String?, torrentUri: Uri?): Boolean {
+  fun resolveConfirmedLink(link: IncomingLink): Boolean {
+    if (!settingsReady || _state.value.busy || importJob?.isActive == true) return false
+    val magnetUri = link.magnetUri
+    val torrentUri = link.torrentUri
     if (!magnetUri.isNullOrBlank()) {
       onInputChange(magnetUri)
       return resolve()
@@ -274,6 +283,10 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
 
   /** 校验并启动磁力链解析；返回 true 表示校验通过已启动解析，false 表示输入非法（不关弹窗）。 */
   fun resolve(): Boolean {
+    if (!settingsReady) {
+      postToast("网络设置尚未就绪，请稍后重试")
+      return false
+    }
     val uri = _state.value.input.trim()
     if (!uri.startsWith("magnet:?", ignoreCase = true)) {
       _state.update { it.copy(errorText = "请输入合法磁力链接（以 magnet:? 开头）") }
@@ -332,6 +345,10 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
 
   /** 解析本地 `.torrent` 文件（有界 8MB 拷贝 + 清扫孤儿临时文件，保留活跃任务来源）。 */
   fun resolveTorrentUri(uri: Uri) {
+    if (!settingsReady || _state.value.busy || importJob?.isActive == true) {
+      postToast("网络设置未就绪或正在解析，请稍后重试")
+      return
+    }
     previewController.stopPreviewInternal(wantStopService = false)
     currentFiles = emptyList()
     startServiceForTask()
@@ -349,38 +366,41 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
         streamUrl = "",
       )
     }
-    viewModelScope.launch {
+    importJob = viewModelScope.launch {
       val protectedSources = persistence.protectedSources()
-      val copyRes =
-        withContext(Dispatchers.IO) {
+      val result = withContext(Dispatchers.IO) {
+        var pending: File? = null
+        try {
           val root = MagnetStorage.cacheRoot(appContext)
-          try {
-            appContext.contentResolver.openInputStream(uri)?.use { inp ->
-              TorrentImportHelper.copyBounded(root, inp, protectedPaths = protectedSources)
-            } ?: TorrentImportHelper.CopyResult.Failed("无法打开所选种子文件")
-          } catch (e: Throwable) {
-            TorrentImportHelper.CopyResult.Failed(e.message ?: e.javaClass.simpleName)
+          val copy = appContext.contentResolver.openInputStream(uri)?.use { input ->
+            TorrentImportHelper.copyBounded(root, input, protectedPaths = protectedSources).also {
+              if (it is TorrentImportHelper.CopyResult.Ok) pending = it.file
+            }
+          } ?: TorrentImportHelper.CopyResult.Failed("无法打开所选种子文件")
+          if (copy is TorrentImportHelper.CopyResult.Ok) {
+            if (!isActive) throw CancellationException()
+            currentSource = copy.file.absolutePath
+            if (engine.addTorrentFile(copy.file, root) == null) return@withContext null
+            pending = null // 已由任务持有，用于恢复
           }
+          copy
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          TorrentImportHelper.CopyResult.Failed(e.message ?: e.javaClass.simpleName)
+        } finally {
+          if (pending?.delete() == false) log("未能清理无效种子副本")
         }
-      val copied =
-        when (copyRes) {
-          is TorrentImportHelper.CopyResult.Ok -> copyRes.file
-          is TorrentImportHelper.CopyResult.TooLarge -> {
-            val mb = copyRes.limitBytes / (1024 * 1024)
-            _state.update { it.copy(busy = false, errorText = "种子文件超过 ${mb}MB 上限，请确认选择了正确的 .torrent 文件") }
-            return@launch
+      }
+      if (result !is TorrentImportHelper.CopyResult.Ok) {
+        _state.update {
+          val error = when (result) {
+            is TorrentImportHelper.CopyResult.TooLarge -> "种子文件超过 ${result.limitBytes / (1024 * 1024)}MB 上限"
+            is TorrentImportHelper.CopyResult.Failed -> "读取种子文件失败：${result.reason}"
+            else -> it.errorText
           }
-          is TorrentImportHelper.CopyResult.Failed -> {
-            _state.update { it.copy(busy = false, errorText = "读取种子文件失败：${copyRes.reason}") }
-            return@launch
-          }
+          it.copy(busy = false, errorText = error)
         }
-      currentSource = copied.absolutePath
-      val root = withContext(Dispatchers.IO) { MagnetStorage.cacheRoot(appContext) }
-      val dir = withContext(Dispatchers.IO) { engine.addTorrentFile(copied, root) }
-      if (dir == null) {
-        withContext(Dispatchers.IO) { runCatching { copied.delete() } }
-        _state.update { it.copy(busy = false) }
         return@launch
       }
       syncFocusFromEngine()
@@ -737,7 +757,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
 
   private fun observeSettings() {
     val s = store ?: run {
-      log("设置存储缺失：跳过设置订阅（UI 用默认值）")
+      _state.update { it.copy(errorText = "无法读取网络设置，已暂停任务启动") }
       return
     }
     settingsJob?.cancel()
@@ -746,7 +766,17 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
         try {
           s.settings.collect { v ->
             _state.update { it.copy(settings = v) }
+            if (v.proxyType != PROXY_TYPE_NONE && v.proxyHost.isBlank()) {
+              settingsReady = false
+              _state.update { it.copy(errorText = "请先填写代理服务器地址或关闭代理") }
+              return@collect
+            }
             applySettings(v)
+            settingsReady = true
+            if (!persistenceStarted) {
+              persistenceStarted = true
+              persistence.start()
+            }
             log("设置已下发引擎：代理=${v.proxyType}/${v.proxyHost}:${v.proxyPort} 限速=${v.downloadRateLimit}KB/s 超时=${v.metadataTimeout}s 缓存模式=${v.previewCacheMode} 主题=${v.uiTheme}")
           }
         } catch (e: CancellationException) {
@@ -760,20 +790,21 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   private suspend fun applySettings(s: AppSettings) {
     val v = s.sanitized()
     AppLog.syncFromSettings(v)
+    // 先切换会话策略，再做可能超时的网络探活。
     val decision =
       withContext(Dispatchers.IO) {
+        engine.applyProxy(v.toProxyConfig())
         runCatching { decideEffectiveProxy(v.toProxyConfig()) }.getOrElse { e ->
-          log("代理探活异常：已按直连处理（" + (e.message ?: e.javaClass.simpleName) + "）")
+          log("代理探活异常：保留代理（" + (e.message ?: e.javaClass.simpleName) + "）")
           ProxyDecision(
-            effective = ProxyConfig(PROXY_TYPE_NONE, v.proxyHost, v.proxyPort, v.proxyUser, v.proxyPass, v.proxyPeer),
-            note = "代理探活失败：已回退直连（" + (e.message ?: e.javaClass.simpleName) + "）",
+            effective = v.toProxyConfig(),
+            note = "代理探活失败：保留代理（" + (e.message ?: e.javaClass.simpleName) + "）",
             ok = false,
           )
         }
       }
     if (decision.note != null) log("代理状态：${decision.note}")
     withContext(Dispatchers.IO) {
-      runCatching { engine.applyProxy(decision.effective) }
       runCatching { engine.applyRateLimit(v.downloadRateLimit) }
       runCatching { engine.applyMetadataTimeout(v.metadataTimeout) }
       runCatching { engine.setPreviewCacheMode(v.previewCacheMode) }

@@ -190,6 +190,7 @@ class DownloadsPane(QWidget):
         header.setStretchLastSection(True)
 
         self.details = QLabel("（选择任务查看详情）")
+        self.details.setTextFormat(Qt.PlainText)
         self.details.setObjectName("metaLabel")   # 样式：ui/theme.py #metaLabel
         self.details.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.details.setWordWrap(True)

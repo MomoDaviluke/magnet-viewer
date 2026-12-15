@@ -24,8 +24,8 @@ import org.junit.Test
  * 既没有探活失败提示也没有回落直连 —— 用户以为代理生效了，实际上什么都连不上。
  *
  * 修法（报告里的 (a) 方案）：保存/加载设置时对**启用中的代理**做一次真实握手探活
- * （SOCKS5 = RFC1928 方法协商；HTTP = CONNECT），不可达 → **回退直连**并在状态行写清
- * 「代理不可达（已回退直连）」；可达 → 照常下发，不额外宣称。
+ * （SOCKS5 = RFC1928 方法协商；HTTP = CONNECT），不可达 → **保留代理**并在状态行写清
+ * 「代理不可达（保留代理）」；可达 → 照常下发，不额外宣称。
  *
  * 本测试用**真实 loopback socket**（起一个假代理服务器）验证探针协议本身，
  * 再用注入的探针验证决策分支。
@@ -140,7 +140,7 @@ class ProxyProbeTest {
     assertTrue("HTTP 代理回 200 → 可达：${r.detail}", r.ok)
   }
 
-  // ------------------------------------------------------------ 决策分支（生效 / 回退直连）
+  // ------------------------------------------------------------ 决策分支（生效 / 保留代理）
 
   @Test
   fun decision_directWhenProxyDisabled() {
@@ -171,14 +171,14 @@ class ProxyProbeTest {
   }
 
   @Test
-  fun decision_fallsBackToDirectWhenUnreachable() {
+  fun decision_keepsProxyWhenUnreachable() {
     val cfg = ProxyConfig(PROXY_TYPE_SOCKS5, "10.0.2.2", 1, "", "", true)
     val d = decideEffectiveProxy(cfg, probe = { ProxyReachability(ok = false, detail = "连接被拒绝") })
     assertFalse(d.ok)
-    assertEquals("不可达必须回退直连", PROXY_TYPE_NONE, d.effective.type)
+    assertEquals(cfg, d.effective)
     val note = d.note!!
     assertTrue("状态行必须明说「代理不可达」：$note", note.contains("代理不可达"))
-    assertTrue("并且说清已回退直连：$note", note.contains("回退直连"))
+    assertTrue("并且说清保留代理：$note", note.contains("保留代理"))
     assertTrue("带上主机端口，用户才知道是哪一个：$note", note.contains("10.0.2.2") && note.contains("1"))
   }
 

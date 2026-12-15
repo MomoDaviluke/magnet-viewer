@@ -131,6 +131,7 @@ class VideoPreviewWidget(QWidget):
         self.player.setVideoOutput(self.video)
 
         self.title = QLabel("（未在播放）")
+        self.title.setTextFormat(Qt.PlainText)
         # 标题样式统一走 QSS：#playerTitle（常态）/ #playerTitle[error="true"]
         # （错误态）——本文件不写色值、不写内联样式（theme_check R1/R2）
         self.title.setObjectName("playerTitle")
@@ -148,6 +149,7 @@ class VideoPreviewWidget(QWidget):
         self.buffer_bar.setFixedHeight(6)
         self.buffer_bar.setTextVisible(False)
         self.buffer_label = QLabel("缓冲 0.0% · 0 B/s")
+        self.buffer_label.setTextFormat(Qt.PlainText)
         self.buffer_label.setObjectName("metaLabel")
 
         self.btn_play = QPushButton("暂停")

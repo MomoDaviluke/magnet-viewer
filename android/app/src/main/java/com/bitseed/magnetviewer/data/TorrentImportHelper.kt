@@ -2,6 +2,9 @@ package com.bitseed.magnetviewer.data
 
 import java.io.File
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 /**
  * 本地 `.torrent` 文件安全导入助手（纯 JVM 可测）：
@@ -29,12 +32,14 @@ object TorrentImportHelper {
   ): CopyResult {
     val dir = File(cacheRoot, SUBDIR).apply { mkdirs() }
     sweepStale(dir, nowMs = nowMs, protectedPaths = protectedPaths)
-    val dst = File(dir, "import_$nowMs.torrent")
+    val id = UUID.randomUUID()
+    val tmp = File(dir, "import_$id.part")
+    val dst = File(dir, "import_$id.torrent")
     return try {
       var total = 0L
       var exceeded = false
       val buf = ByteArray(32 * 1024)
-      dst.outputStream().use { out ->
+      tmp.outputStream().use { out ->
         while (true) {
           val n = input.read(buf)
           if (n <= 0) break
@@ -47,17 +52,17 @@ object TorrentImportHelper {
         }
       }
       if (exceeded) {
-        runCatching { dst.delete() }
         CopyResult.TooLarge(maxBytes)
       } else if (total <= 0L) {
-        runCatching { dst.delete() }
         CopyResult.Failed("所选种子文件为空")
       } else {
+        Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE)
         CopyResult.Ok(dst)
       }
-    } catch (e: Throwable) {
-      runCatching { dst.delete() }
+    } catch (e: Exception) {
       CopyResult.Failed(e.message ?: e.javaClass.simpleName)
+    } finally {
+      tmp.delete()
     }
   }
 
@@ -80,7 +85,9 @@ object TorrentImportHelper {
         .toSet()
     var removed = 0
     for (f in children) {
-      if (!f.isFile || !f.name.endsWith(".torrent")) continue
+      if (!f.isFile) continue
+      val abandoned = f.name.startsWith("import_") && f.name.endsWith(".part")
+      if (!abandoned && !f.name.endsWith(".torrent")) continue
       if (nowMs - f.lastModified() <= STALE_MS) continue
       val canon = runCatching { f.canonicalPath }.getOrNull()
       if (f.absolutePath in normalizedProtected || (canon != null && canon in normalizedProtected)) continue

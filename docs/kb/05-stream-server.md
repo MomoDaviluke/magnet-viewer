@@ -25,7 +25,8 @@
 5. **失败带诊断头**：`_respond_503(why)`（`:210`）发 `Retry-After: 1`（`:218`）、`X-Why: <why>`（`:219`）、
    `X-Ready-Bytes: <就绪前缀字节数>`（`:221`）。`X-Why` 取值集合见 `:212-214` 注释；
    416 路径也带 `X-Why: range`（`:234`）。自定义头播放器按 HTTP 规范忽略，**不影响播放**。
-6. **并发限流**：`threading.BoundedSemaphore(max(1, max_concurrency))`（`:554`）限制同时服务数；
+6. **并发限流**：鉴权前由 _QuietHTTPServer.process_request 非阻塞准入，每个服务最多 32 个连接线程，满额直接回 503 并断开。线程启动失败或处理结束后归还名额。
+   鉴权后，`threading.BoundedSemaphore(max(1, max_concurrency))`（`:554`）限制同时服务数；
    `wait_limiter = BoundedSemaphore(...)`（`:557`，= `max_concurrency × 4` 派生）分离「服务中」与「等待中」；
    handler timeout 15s；`_QuietHTTPServer.handle_error`（`:523`）吞 4 类网络异常不刷屏。
 7. **安全边界**：`_is_within(root, path)`（`:51`）用 `os.path.commonpath()` + `normcase` 判定，
@@ -79,5 +80,5 @@
 - **`_is_within` 必须 `commonpath` + `normcase`**：`startswith` 的同前缀兄弟目录误判是实测过的越权读取。
 - **416 vs 503 的语义混淆**是 moov 问题的根因：旧实现把「还没下载」当「区间非法」回 416，FFmpeg 直接放弃。
 - **等待必须有上界**：无界等待会让播放器线程永久挂起；上界必须与消费端读超时匹配（见 [19](19-perf-timeout-diagnosis.md) 超时链铁律）。
-- **并发限流两个信号量不要合并**：`limiter` 管服务中、`wait_limiter` 管等待中；合并会让等待请求占满服务槽 → 全员饿死。
+- **鉴权后的两个信号量不要合并**：`limiter` 管服务中、`wait_limiter` 管等待中；合并会让等待请求占满服务槽 → 全员饿死。
 - `handle_error` 吞异常是**有意**的（单请求失败不能让服务线程刷屏/崩溃），但只吞 4 类网络异常，不要扩大成 `except Exception: pass`。

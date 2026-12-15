@@ -16,6 +16,18 @@ import org.junit.Test
  * 本文件只碰纯函数 [proxySettingsFor]，不碰 swig（swig 翻译在 ProxySwig.kt，只在设备上跑）。
  */
 class ProxyMappingTest {
+  @Test fun sessionPrivacyAndMapping() {
+    for (type in listOf("http", "socks5")) {
+      val s = sessionProxy(cfg(type = type, peer = false))
+      assertTrue(s.forceProxy && s.anonymousMode && s.peerConnections && s.trackerConnections)
+      assertFalse(s.enableDht || s.enableLsd || s.mapping(true).enableUpnp || s.mapping(true).enableNatpmp)
+    }
+    val direct = sessionProxy(cfg(type = "none"))
+    assertFalse(direct.forceProxy || direct.anonymousMode)
+    assertTrue(direct.enableDht && direct.enableLsd)
+    for (enabled in listOf(true, false)) assertEquals(portMappingPlan(enabled), direct.mapping(enabled))
+  }
+
 
   private fun cfg(
     type: String = "socks5",

@@ -47,8 +47,7 @@ val BOOTSTRAP_TRACKERS: List<String> =
  * （5 个公共 DHT 引导节点仅 1 个响应），`udp://` tracker 大概率同样不可达；
  * 而磁力链若不带 `tr=` 参数，peer 发现就只剩 DHT 一条路——在移动网络下
  * （运营商常对 UDP 限速/丢包）这条路会非常慢。这里补一组走 TCP 443/80 的
- * tracker 作为**第二条独立通道**，由 `extra_trackers` 开关控制（默认关闭，
- * 保持既有 5 条 udp 的行为与相关断言不变）。
+ * tracker 作为**第二条独立通道**，由 `extra_trackers` 开关控制（默认开启，关闭时仅追加 5 条 UDP）。
  */
 val FALLBACK_TRACKERS: List<String> =
   listOf(

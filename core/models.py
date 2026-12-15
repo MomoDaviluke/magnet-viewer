@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -101,7 +102,7 @@ def safe_rel_path(*segments: str) -> str:
     out: list[str] = []
     for seg in segments:
         for part in str(seg).replace("\\", "/").split("/"):
-            part = part.strip().strip("\x00")
+            part = "".join(c for c in part if unicodedata.category(c) not in ("Cc", "Cf")).strip()
             if part in ("", ".", ".."):
                 continue
             # 剥离盘符（C:）与设备前缀

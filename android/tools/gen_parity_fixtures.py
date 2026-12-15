@@ -155,6 +155,8 @@ def _json_map(d: dict) -> dict:
 
 def _build_safe_rel_path() -> list:
     seg_lists = [
+        ("中文\n\r\x1b\u202e\u2066🎬\U000e0001.mp4",),
+        (".\u202e.", "安全.txt"),
         ("..", "..", "Windows", "win.ini"),        # 目录穿越（多级）
         ("..",),                                   # 单个 ..（全被丢弃）
         ("../..", "etc", "passwd"),                # ../.. 嵌在段内

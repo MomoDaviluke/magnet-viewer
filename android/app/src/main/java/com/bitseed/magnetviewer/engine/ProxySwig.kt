@@ -12,7 +12,16 @@ import org.libtorrent4j.swig.settings_pack
  * 三条一起回落（`proxy_type` / `proxy_peer_connections` / `proxy_tracker_connections`）
  * 在 [applyProxySettings] 里显式写死，不依赖 `SettingsPack` 的默认值。
  */
-internal fun applyProxySettings(pack: SettingsPack, s: ProxySettings) {
+internal fun applyProxySettings(pack: SettingsPack, s: ProxySettings, portMapping: Boolean) {
+  val pm = s.mapping(portMapping)
+  pack.setBoolean(settings_pack.bool_types.anonymous_mode.swigValue(), s.anonymousMode)
+  pack.setEnableDht(s.enableDht)
+  pack.setEnableLsd(s.enableLsd)
+  pack.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), pm.enableUpnp)
+  pack.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), pm.enableNatpmp)
+  pack.setBoolean(settings_pack.bool_types.enable_incoming_tcp.swigValue(), !s.forceProxy)
+  pack.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), !s.forceProxy)
+  pack.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
   pack.setInteger(settings_pack.int_types.proxy_type.swigValue(), nativeProxyType(s.proxyType))
   if (s.proxyType == LtProxyType.NONE) {
     // 直连：peer 与 tracker 都显式关掉旧代理路径（只改 proxy_type 会留残留，见 ProxyConfig.kt）

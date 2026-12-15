@@ -1067,6 +1067,19 @@
     ],
     "safe_rel_path": [
       {
+        "expect": "中文🎬.mp4",
+        "input": [
+          "中文\n\r\u001b‮⁦🎬󠀁.mp4"
+        ]
+      },
+      {
+        "expect": "安全.txt",
+        "input": [
+          ".‮.",
+          "安全.txt"
+        ]
+      },
+      {
         "expect": "Windows/win.ini",
         "input": [
           "..",

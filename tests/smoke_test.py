@@ -57,7 +57,25 @@ def make_test_torrent(dirpath: str) -> str:
 
 def main():
     tmp = tempfile.mkdtemp(prefix="mv_smoke_")
+    from unittest.mock import patch, mock_open
+    from core.parser import MAX_TORRENT_SIZE
+    assert safe_rel_path("中文\n\r\x1b\u202e\u2066🎬.mp4") == "中文🎬.mp4"
+    large = os.path.join(tmp, "large.torrent")
+    with open(large, "wb") as fp:
+        fp.truncate(MAX_TORRENT_SIZE + 1)
+    with patch("core.parser.open", side_effect=AssertionError("超限文件不应打开")):
+        try:
+            parse_torrent_file(large)
+        except ValueError as exc:
+            assert "32 MB" in str(exc)
+        else:
+            raise AssertionError("未拒绝超大种子")
     torrent = make_test_torrent(tmp)
+    with open(torrent, "rb") as fp:
+        sample = fp.read()
+    with patch("core.parser.open", mock_open(read_data=sample)) as opened:
+        parse_torrent_file(torrent)
+        opened().read.assert_called_once_with(MAX_TORRENT_SIZE + 1)
     print("[1] 测试种子已生成:", torrent)
 
     r = parse_torrent_file(torrent)
@@ -565,6 +583,16 @@ def main():
     srv = StreamServer(cache)
     srv.start()
     url = srv.url_for(rel)
+    address = ("127.0.0.1", srv.port)
+    idle = [socket.create_connection(address, timeout=3) for _ in range(32)]
+    try:
+        with socket.create_connection(address, timeout=3) as extra:
+            assert extra.recv(128).startswith(b"HTTP/1.1 503")
+    finally:
+        for conn in idle:
+            conn.close()
+    assert srv._httpd._slots.acquire(timeout=3)
+    srv._httpd._slots.release()
     req = urllib.request.Request(url, headers={"Range": "bytes=100-199"})
     with urllib.request.urlopen(req, timeout=5) as resp:
         body = resp.read()

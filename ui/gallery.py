@@ -46,6 +46,7 @@ class GalleryWidget(QWidget):
         self.btn_prev.clicked.connect(lambda: self._step(-1))
         self.btn_next.clicked.connect(lambda: self._step(1))
         self.info_label = QLabel("")
+        self.info_label.setTextFormat(Qt.PlainText)
 
         nav = QHBoxLayout()
         nav.addWidget(self.btn_prev)

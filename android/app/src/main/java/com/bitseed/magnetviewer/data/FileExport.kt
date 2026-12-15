@@ -141,13 +141,25 @@ object FileExport {
   }
 
   /** 通过 FileProvider 分享已下载的本地文件（附带 ClipData 保证 Android 10+ Chooser 授权有效）。 */
+  internal fun shareableFile(cacheRoot: File, file: File): File? {
+    val canonical = file.canonicalFile
+    val cache = cacheRoot.canonicalFile
+    return canonical.takeIf {
+      it.isFile && listOf("downloads", ".preview").any { dir ->
+        it.toPath().startsWith(File(cache, dir).toPath())
+      }
+    }
+  }
+
   fun shareLocalFile(context: Context, file: File): ExportResult {
     if (!file.isFile || file.length() <= 0L) {
       return ExportResult(false, "文件尚未下载完成，无法分享")
     }
     return try {
       val authority = "${context.packageName}.fileprovider"
-      val uri = FileProvider.getUriForFile(context, authority, file)
+      val safe = shareableFile(MagnetStorage.cacheRoot(context), file)
+        ?: return ExportResult(false, "仅可分享下载或预览目录内的文件")
+      val uri = FileProvider.getUriForFile(context, authority, safe)
       val mime = mimeTypeFor(file.name)
       val intent =
         Intent(Intent.ACTION_SEND).apply {

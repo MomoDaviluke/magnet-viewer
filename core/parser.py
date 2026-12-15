@@ -110,8 +110,10 @@ def is_pure_v2(info: dict) -> bool:
 
 def parse_torrent_file(path: str) -> ParseResult:
     """解析 .torrent 文件，返回 ParseResult（含每文件的 piece 区间）。"""
+    if os.stat(path).st_size > MAX_TORRENT_SIZE:
+        raise ValueError(f".torrent 文件过大（上限 {MAX_TORRENT_SIZE // 1024 // 1024} MB），拒绝解析")
     with open(path, "rb") as fp:
-        raw = fp.read()
+        raw = fp.read(MAX_TORRENT_SIZE + 1)
     if len(raw) > MAX_TORRENT_SIZE:
         raise ValueError(
             f".torrent 文件过大（{len(raw) / 1024 / 1024:.1f} MB，"

@@ -16,8 +16,8 @@ import java.net.Socket
  * 1. 保存/加载设置时对**启用中的**代理做一次真实握手探活（[probeProxy]）：
  *    - SOCKS5：RFC1928 方法协商（`05 01 00` → 应答 `05 xx`，`xx=00` 无鉴权 / `FF` 要鉴权都算活）；
  *    - HTTP：`CONNECT host:port HTTP/1.1` → 应答 1xx/2xx 算活；
- * 2. 探活失败 → **回退直连**（`proxy_type=none`），状态行明说
- *    「代理不可达（host:port）：已回退直连（原因）」（[ProxyDecision.note]）；
+ * 2. 探活失败 → **保留代理**，状态行明说
+ *    「代理不可达（host:port）：保留代理（原因）」（[ProxyDecision.note]）；
  * 3. 探活成功 → 原样下发，**不额外宣称**（引擎自己的 `代理已更新：host:port` 才是那句话）。
  */
 
@@ -26,7 +26,7 @@ data class ProxyReachability(val ok: Boolean, val detail: String)
 
 /** 生效决策：真正下发给引擎的配置 + 需要上屏的说明（null = 无需特别说明）。 */
 data class ProxyDecision(
-  /** 实际生效的代理配置（探活失败时是直连）。 */
+  /** 实际生效的代理配置（探活失败时仍使用代理）。 */
   val effective: ProxyConfig,
   /** 状态行文案（可达时为 null）。 */
   val note: String?,
@@ -151,7 +151,7 @@ private fun dialTcp(host: String, port: Int, timeoutMs: Int): Socket =
   Socket().apply { connect(InetSocketAddress(host, port), timeoutMs) }
 
 /**
- * **生效决策**（纯函数 + 可注入探针）：探活失败 → 回退直连并把原因交给状态行。
+ * **生效决策**（纯函数 + 可注入探针）：探活失败 → 保留代理并把原因交给状态行。
  *
  * @param probe 探活实现（默认 [probeProxy]；单测注入固定结果）
  */
@@ -173,8 +173,8 @@ fun decideEffectiveProxy(
   val r = probe(cfg)  // decideEffectiveProxy 的探活只看「是否可达」
   if (r.ok) return ProxyDecision(effective = cfg, note = null, ok = true)
   return ProxyDecision(
-    effective = ProxyConfig(PROXY_TYPE_NONE, host, cfg.port, cfg.user, cfg.pass, cfg.peer),
-    note = "代理不可达（$host:${cfg.port}）：已回退直连（${r.detail}）",
+    effective = cfg,
+    note = "代理不可达（$host:${cfg.port}）：保留代理（${r.detail}）",
     ok = false,
   )
 }

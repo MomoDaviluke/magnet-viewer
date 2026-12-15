@@ -325,7 +325,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /**
    * 兜底 tracker 开关（诊断 D-2026-09-18）：**加种时**决定合并 5 条还是 10 条
    * （见 [mergeTrackers]），运行中经 [applyExtraTrackers] 追加到现有句柄。
-   * 默认 true：与桌面及 SettingsStore 同步提升，国内宽带/移动网络下默认启用 HTTPS 通道。
+   * 默认 true：与桌面及 SettingsStore 同步提升，国内宽带/移动网络下默认启用 HTTP/HTTPS 通道。
    */
   @Volatile private var lastExtraTrackers: Boolean = true
 
@@ -512,21 +512,10 @@ class BtEngine(private val listener: Listener) : EngineControl {
       currentResult = null
       started = false
     }
-    log("会话启动中（监听 $LISTEN_INTERFACES，DHT/LSD 开启，${portMappingSummary(lastPortMapping)}）…")
+    log("会话启动中（监听 $LISTEN_INTERFACES）…")
     return try {
       val settings = SettingsPack.defaultSettings()
-      settings.setEnableDht(true)
-      settings.setEnableLsd(true)
-      // UPnP / NAT-PMP 没有专用 setter（NOTES-libtorrent4j §6.8）：用 bool_types 下发。
-      // 两个布尔由 portMappingPlan 统一决策（诊断 D-2026-09-18）：关闭时连不上同为
-      // NAT 后的 peer，做种/上传时也无人能连入。
-      val pm = portMappingPlan(lastPortMapping)
-      settings.setBoolean(
-        org.libtorrent4j.swig.settings_pack.bool_types.enable_upnp.swigValue(), pm.enableUpnp
-      )
-      settings.setBoolean(
-        org.libtorrent4j.swig.settings_pack.bool_types.enable_natpmp.swigValue(), pm.enableNatpmp
-      )
+      applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping)
       settings.listenInterfaces(LISTEN_INTERFACES)
       // DHT bootstrap 多节点冗余（对齐桌面 PEER_DISCOVERY_SETTINGS，2026-10-13 补齐）：
       // libtorrent4j 默认只有 dht.libtorrent.org **一个**引导节点，受限网络里一旦不可达，
@@ -542,7 +531,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       manager.start(SessionParams(settings))
       started = true
       log("会话启动完成（监听 $LISTEN_INTERFACES，isRunning=" + isRunning() + "）")
-      listener.onStatus("DHT 会话已启动（监听 $LISTEN_INTERFACES）")
+      listener.onStatus("会话已启动（监听 $LISTEN_INTERFACES）")
       reapplyHotSettings()
       true
     } catch (e: Throwable) {
@@ -550,17 +539,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       // 端口被占用等情况：回退随机端口再试一次（与桌面 session 回退同型）
       try {
         val settings = SettingsPack.defaultSettings()
-        settings.setEnableDht(true)
-        settings.setEnableLsd(true)
-        // 随机端口回退分支同样按配置下发端口映射（与上面主分支同源，避免两处漂移）
-        val pm = portMappingPlan(lastPortMapping)
-        settings.setBoolean(
-          org.libtorrent4j.swig.settings_pack.bool_types.enable_upnp.swigValue(), pm.enableUpnp
-        )
-        settings.setBoolean(
-          org.libtorrent4j.swig.settings_pack.bool_types.enable_natpmp.swigValue(), pm.enableNatpmp
-        )
-        // 随机端口回退只用纯 IPv4 0.0.0.0:0，确保在禁用 IPv6 的系统/容器上也能稳定启动
+        applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping)
         settings.listenInterfaces("0.0.0.0:0")
         // 回退分支同样下发多节点 bootstrap（与主分支同源，避免两处漂移）
         settings.setDhtBootstrapNodes(DHT_BOOTSTRAP_NODES)
@@ -571,7 +550,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         manager.start(SessionParams(settings))
         started = true
         log("会话启动完成（随机端口回退，isRunning=" + isRunning() + "）")
-        listener.onStatus("DHT 会话已启动（随机端口回退）")
+        listener.onStatus("会话已启动（随机端口回退）")
         reapplyHotSettings()
         true
       } catch (e2: Throwable) {
@@ -2718,7 +2697,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    */
   fun applyProxy(cfg: ProxyConfig) {
     lastProxy = cfg
-    val s = proxySettingsFor(cfg)
+    val s = sessionProxy(cfg)
     log(
       "应用代理：type=${s.proxyType} host=${s.hostname ?: "-"} port=${s.port ?: "-"} " +
         "peer=${s.peerConnections} tracker=${s.trackerConnections} 会话运行中=${isRunning()}"
@@ -2733,9 +2712,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
   private fun applyProxyNow(cfg: ProxyConfig) {
     try {
       val sp = SettingsPack()
-      applyProxySettings(sp, proxySettingsFor(cfg))
+      applyProxySettings(sp, sessionProxy(cfg), lastPortMapping)
       manager.applySettings(sp)
-      val s = proxySettingsFor(cfg)
+      val s = sessionProxy(cfg)
       val text =
         if (s.proxyType == LtProxyType.NONE) "直连（已回退代理开关）"
         else "${s.hostname}:${s.port}（peer=${s.peerConnections}）"
@@ -2770,7 +2749,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       return
     }
     try {
-      val pm = portMappingPlan(enabled)
+      val pm = sessionProxy(lastProxy).mapping(enabled)
       val sp = SettingsPack()
       sp.setBoolean(
         org.libtorrent4j.swig.settings_pack.bool_types.enable_upnp.swigValue(), pm.enableUpnp
@@ -2779,7 +2758,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         org.libtorrent4j.swig.settings_pack.bool_types.enable_natpmp.swigValue(), pm.enableNatpmp
       )
       manager.applySettings(sp)
-      listener.onStatus(portMappingToggleNote(enabled))
+      listener.onStatus(portMappingToggleNote(pm.enableUpnp))
     } catch (e: Throwable) {
       log("应用端口映射失败：" + (e.message ?: e.javaClass.simpleName))
       listener.onStatus("端口映射设置应用失败：" + (e.message ?: e.javaClass.simpleName))

@@ -21,6 +21,8 @@
 - 能力前提：libtorrent4j 2.1.0-39 的绑定面（见「不适用条件」）；缺一项就不能照桌面方式移植。
 
 # 子功能
+- 外部链接由 IncomingLinkBus 保留一个待确认项，MagnetScreen 确认后才调用 resolveConfirmedLink。种子导入限制为 8 MiB，临时文件原子改名。FileProvider 只分享 magnet/cache 下的 downloads、.preview 文件。
+- 代理配置先于任务恢复。libtorrent4j 2.1.0-39 未暴露 force_proxy。sessionProxy 与 ProxySwig 显式配置节点、Tracker 和主机名代理、匿名模式，关闭入站 TCP/uTP、DHT、LSD 和端口映射。探活失败保留代理并告警。
 - **五层单向依赖**：`ui/`（Compose 屏 + ViewModel）→ `engine/`（BtEngine 会话/注册表/调度）→
   `stream/`（StreamServer）→ `data/`（存储/配额/设置/日志）→ `core/`（模型/状态/HTTP/调度计划纯逻辑）。
   纯逻辑层不碰 libtorrent4j，故 JVM 可测（`docs/ARCHITECTURE.md:283-287`）。

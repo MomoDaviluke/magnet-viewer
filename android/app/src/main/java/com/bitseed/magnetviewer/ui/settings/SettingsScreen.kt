@@ -111,6 +111,7 @@ fun SettingsScreen(
 
   val validationError: String? =
     when {
+      draft.proxyType != PROXY_TYPE_NONE && draft.proxyHost.isBlank() -> "请填写代理服务器地址"
       portError != null -> "代理端口：$portError"
       rateError != null -> "下载限速：$rateError"
       timeoutError != null -> "解析超时：$timeoutError"
@@ -177,8 +178,8 @@ fun SettingsScreen(
         ) { draft = draft.copy(portMapping = it) }
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = pal.border)
         SwitchRow(
-          label = "启用 HTTPS 公共加速服务器",
-          hint = "移动网络或 UDP 受限时走 HTTPS 通道发现更多做种节点，建议保持开启",
+          label = "启用 HTTP/HTTPS 公共加速 Tracker",
+          hint = "会向公共服务器通告任务哈希，追求隐私时可关闭或配合代理",
           checked = draft.extraTrackers,
         ) { draft = draft.copy(extraTrackers = it) }
         Spacer(Modifier.height(10.dp))
@@ -234,11 +235,7 @@ fun SettingsScreen(
               Field("密码（选填）", draft.proxyPass, { draft = draft.copy(proxyPass = it) }, "可留空", password = true, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(6.dp))
-            SwitchRow(
-              label = "节点流量同样走代理",
-              hint = "保护本机真实 IP，建议在启用代理时保持开启",
-              checked = draft.proxyPeer,
-            ) { draft = draft.copy(proxyPeer = it) }
+            Text("启用后节点和 Tracker 均走代理，暂停 DHT、局域网发现和端口映射。")
           }
         }
       }

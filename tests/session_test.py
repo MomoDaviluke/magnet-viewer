@@ -298,7 +298,9 @@ def section_pure(ck):
 
         proxy = {"type": "socks5", "host": "127.0.0.1", "port": 1080,
                  "peer": True, "user": "", "password": ""}
-        st2 = session.build_session_settings(0, 3, proxy)
+        st2 = session.build_session_settings(0, 3, proxy, port_mapping=True)
+        ck.check(st2["force_proxy"] and st2["anonymous_mode"] and not any(
+            st2["enable_" + k] for k in ("dht", "lsd", "upnp", "natpmp")), "代理启动禁用直连发现和映射")
         ck.check(any("proxy" in k for k in st2),
                  "代理配置合并进会话 settings（lt_proxy_settings 生效）")
 
@@ -475,8 +477,15 @@ def section_hot_update(ck):
                  "peer": True, "user": "", "password": ""}
         core.apply_proxy(proxy)
         last = ses.applied[-1]
-        ck.check(any("proxy" in k or "peers" in k or "peers" not in k
-                     for k in last) and last is not None,
+        ck.check(last["force_proxy"] and last["anonymous_mode"] and not any(
+            last["enable_" + k] for k in ("dht", "lsd", "upnp", "natpmp")), "热启代理关闭直连")
+        core.apply_port_mapping(True)
+        ck.check(not any(ses.applied[-1].values()), "代理期间禁止重新开启映射")
+        core.apply_proxy({"type": "none"})
+        direct = ses.applied[-1]
+        ck.check(not direct["force_proxy"] and not direct["anonymous_mode"] and all(
+            direct["enable_" + k] for k in ("dht", "lsd", "upnp", "natpmp")), "关闭代理恢复发现和映射")
+        ck.check(last["proxy_type"] != 0 and last["proxy_tracker_connections"],
                  "apply_proxy 经 lt_proxy_settings 转译后应用")
 
         # apply_settings 抛异常只告警不上抛

@@ -212,6 +212,17 @@ class AppConfig:
         return items
 
 
+def session_proxy_settings(proxy: dict | None, port_mapping: bool) -> dict:
+    """启动与热更新共用，关闭代理后恢复用户的映射偏好。"""
+    settings = lt_proxy_settings(proxy)
+    enabled = settings["proxy_type"] != LT_PROXY_TYPES["none"]
+    mapping = bool(port_mapping) and not enabled
+    settings.update(force_proxy=enabled, anonymous_mode=enabled,
+                    enable_dht=not enabled, enable_lsd=not enabled,
+                    enable_upnp=mapping, enable_natpmp=mapping)
+    return settings
+
+
 def lt_proxy_settings(proxy: dict | None) -> dict:
     """应用代理配置 → libtorrent settings 键值对（纯函数，便于测试）。
 

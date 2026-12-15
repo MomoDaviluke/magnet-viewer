@@ -1,7 +1,7 @@
 """预览容器：在视频播放器与图片画廊之间切换，并提供统一的停止入口。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -26,6 +26,7 @@ class PreviewPane(QWidget):
         self.stack.addWidget(self.gallery)    # PAGE_GALLERY
 
         self.title = QLabel("（未选择文件）")
+        self.title.setTextFormat(Qt.PlainText)
         # 样式统一由 ui/theme.py 的 #playerTitle 给（本文件不写内联样式）
         self.title.setObjectName("playerTitle")
         self.btn_to_download = QPushButton("转为下载")

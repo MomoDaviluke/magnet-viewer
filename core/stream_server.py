@@ -520,6 +520,33 @@ class _StreamHandler(BaseHTTPRequestHandler):
 class _QuietHTTPServer(ThreadingHTTPServer):
     """播放器（FFmpeg）中断请求属正常行为，静默连接类异常避免刷屏。"""
 
+    def __init__(self, address, handler, max_connections=32):
+        self._slots = threading.BoundedSemaphore(max_connections)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.setblocking(False)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                # 对端已关闭或不可写，不能阻塞接收循环。
+                return
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
     def handle_error(self, request, client_address):
         exc = sys.exception()
         if isinstance(exc, (ConnectionResetError, ConnectionAbortedError,

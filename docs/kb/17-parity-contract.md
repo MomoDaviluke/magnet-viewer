@@ -20,18 +20,18 @@
 - **契约文档六大流程**：§1 磁力解析状态机（`:18`）、§2 边下边播调度（`:86`）、§3 Range 流服务语义（`:163`）、
   §4 任务持久化/fastresume（`:238`）、§5 缓存配额清理（`:318`）、§6 主题令牌映射（`:363`）；
   每节结构固定为「伪代码 → 实现位置 → 行为比对」，术语 `ih`/`转正`/`尾窗`/`入口` 在 §1 定义。
-- **parity 夹具 14 组 / 156 条**（实测）：`contiguous_bytes` 13、`human_size` 11、`lt_proxy_settings` 17、
-  `range_available` 11、`ready_until` 10、`safe_rel_path` 20、`state_constants` 11、`tail_entry_pieces` 14、
+- **parity 夹具 15 组 / 165 条**（实测）：`contiguous_bytes` 13、`human_size` 11、`lt_proxy_settings` 17、
+  `range_available` 11、`ready_until` 10、`safe_rel_path` 22（含 Cc/Cf 过滤）、`state_constants` 11、`tail_entry_pieces` 14、
   `tail_piece_window` 16、`tail_window_bytes` 21、`window_pieces` 9、`bootstrap_trackers` 1、
-  `download_states` 1、`fallback_trackers` 1（分组起始行 `parity.json:3,15,211,228,240,286,551,744,928,1069,1137,1363,1846,1974`）。
+  `download_states` 1、`fallback_trackers` 1、`merge_trackers` 7。
 - **生成器 = 唯一真相源是桌面**：`android/tools/gen_parity_fixtures.py:8-19` 列明覆盖
   `core.models` 五函数、`core.scheduler` 四函数、`core.states` 常量与 tracker 列表、`core.config.lt_proxy_settings`；
-  `:371-388` `build_payload()` 的 14 个 `_build_*` 白名单、`:389` 输出 `{generated_by, source_sha, cases}` 三键；
+  `:371-388` `build_payload()` 的 15 个 `_build_*` 白名单、`:389` 输出 `{generated_by, source_sha, cases}` 三键；
   `:392-393` `render()` 用 `json.dumps(..., ensure_ascii=False, indent=2, sort_keys=True) + "\n"` ——
   **键序/缩进/末尾换行都由 sort_keys 决定**，所以 `parity.json` 顶层键序是 `cases/generated_by/source_sha`、
   分组按字母序排列，手工重排必然 `--check` 红。
 - **消费端只读不改**：`android/app/src/test/java/com/bitseed/magnetviewer/core/DesktopParitySelfCheckTest.kt:46`
-  起 10 个 `@Test`，`:49-50` 从 classLoader 读 `parity/parity.json`，`:54-55` 缺分组直接
+  起 11 个 `@Test`，`:49-50` 从 classLoader 读 `parity/parity.json`，`:54-55` 缺分组直接
   `error("夹具里没有分组 $name（先跑 gen_parity_fixtures.py）")`；`:151-156` 用 `sorted()` 比状态常量与 tracker 集合。
 - **共享数据模型**：`shared/task-schema.json:4` title「magnet-viewer 任务清单共享数据模型（Wave 4 / 4.3）」、
   `:7` required `["version","tasks"]`、`:9` `version` const 1、`:14` `schema_version` minimum 0（缺字段容忍旧文件）、
@@ -118,7 +118,7 @@ python -c "import json;d=json.load(open('shared/task-schema.json',encoding='utf-
 ## 陷阱
 - **顺序反了会静默分叉**：先改安卓再改夹具，等于把安卓实现当真相源，`--check` 会「通过」但桌面已被绕过。
   夹具的唯一真相源**只有桌面 Python**（`gen_parity_fixtures.py:8` 头注），这是不可协商的。
-- **不要手改 `parity.json`**：2033 行文件、156 条 `expect`，手改一个空格 `--check` 就红；正确动作是改桌面实现后重新生成。
+- **不要手改 `parity.json`**：165 条 `expect`，手改一个空格 `--check` 就红；正确动作是改桌面实现后重新生成。
 - **新纯函数不会自动进夹具**：`build_payload()`（`:371`）是白名单，加了桌面函数但没加组 → 该函数永不参与对拍，
   两端可任意分叉而 CI 全绿。新增函数时**必须**同时改生成器 + 消费端测试。
 - **`source_sha` 不参与判定是特性不是 bug**：看到 `parity.json` 的 sha 与当前 HEAD 不一致不要当失败修

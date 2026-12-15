@@ -58,7 +58,12 @@ fun safeRelPath(vararg segments: String): String {
   val out = ArrayList<String>()
   for (seg in segments) {
     for (raw in seg.replace('\\', '/').split('/')) {
-      var part = raw.trim().trim('\u0000')
+      var part = buildString {
+        raw.codePoints().forEach { cp ->
+          val kind = Character.getType(cp)
+          if (kind != Character.CONTROL.toInt() && kind != Character.FORMAT.toInt()) appendCodePoint(cp)
+        }
+      }.trim()
       if (part.isEmpty() || part == "." || part == "..") continue
       // 剥离盘符（C:）与设备前缀
       if (part.length > 1 && part[1] == ':') part = part.substring(2)

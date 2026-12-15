@@ -1,5 +1,6 @@
 package com.bitseed.magnetviewer.core
 
+import com.bitseed.magnetviewer.IncomingLinkBus
 import com.bitseed.magnetviewer.core.model.PieceMap
 import com.bitseed.magnetviewer.core.states.BOOTSTRAP_TRACKERS
 import com.bitseed.magnetviewer.core.states.FALLBACK_TRACKERS
@@ -30,6 +31,53 @@ import org.junit.Test
 
 /** 翻新专项单元测试：Tracker 合并去重、解析历史与剪贴板抽取、导出 MIME、中文状态映射、流服务 Keep-Alive。 */
 class OverhaulFeaturesTest {
+  @Test fun incomingRequiresExplicitSingleConfirmation() {
+    var queued = 0
+    IncomingLinkBus.postMagnet("magnet:?a\n\u202eb")
+    val first = IncomingLinkBus.pending.value!!
+    assertEquals("magnet:?ab", first.summary())
+    IncomingLinkBus.postMagnet("magnet:?replacement")
+    assertEquals(first, IncomingLinkBus.pending.value)
+    IncomingLinkBus.dismiss(first)
+    assertFalse(IncomingLinkBus.confirm(first) { queued++; true })
+    assertEquals(0, queued)
+    IncomingLinkBus.postMagnet("magnet:?second")
+    val next = IncomingLinkBus.pending.value!!
+    assertTrue(IncomingLinkBus.confirm(next) { queued++; true })
+    assertFalse(IncomingLinkBus.confirm(next) { queued++; true })
+    assertEquals(1, queued)
+  }
+
+  @Test fun simultaneousImportsAndShareRoots() {
+    val dir = Files.createTempDirectory("mv-import").toFile()
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    try {
+      val start = CountDownLatch(1)
+      val jobs = (1..4).map { i ->
+        pool.submit<File> {
+          start.await()
+          val result = TorrentImportHelper.copyBounded(dir, byteArrayOf(i.toByte()).inputStream(), nowMs = 42L)
+          (result as TorrentImportHelper.CopyResult.Ok).file
+        }
+      }
+      start.countDown()
+      val files = jobs.map { it.get(5, TimeUnit.SECONDS) }
+      assertEquals(4, files.distinct().size)
+      assertEquals(listOf(1, 2, 3, 4), files.map { it.readBytes().single().toInt() })
+      assertEquals(files.toSet(), files.first().parentFile!!.listFiles()!!.toSet())
+      for (name in listOf("downloads", ".preview", "downloads-other", ".resume")) {
+        val file = File(dir, "$name/a").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertEquals(name == "downloads" || name == ".preview", FileExport.shareableFile(dir, file) != null)
+      }
+      File(dir, ".tasks.json").writeText("[]")
+      assertNull(FileExport.shareableFile(dir, File(dir, "downloads/../.tasks.json")))
+      assertNull(FileExport.shareableFile(dir, files.first()))
+    } finally {
+      pool.shutdownNow()
+      dir.deleteRecursively()
+    }
+  }
+
 
   @Test
   fun mergeTrackers_preservesMagnetTrackersAndAppendsPublic() {
@@ -106,11 +154,17 @@ class OverhaulFeaturesTest {
 
       val resBig = TorrentImportHelper.copyBounded(dir, ByteArrayInputStream(ByteArray(2048) { 2 }), maxBytes = 1024, nowMs = now + 1)
       assertTrue(resBig is TorrentImportHelper.CopyResult.TooLarge)
-      assertFalse("超限临时文件必须自动删除", File(File(dir, TorrentImportHelper.SUBDIR), "import_${now + 1}.torrent").exists())
+      assertEquals(listOf(resOk.file), resOk.file.parentFile!!.listFiles()!!.toList())
 
       val resEmpty = TorrentImportHelper.copyBounded(dir, ByteArrayInputStream(ByteArray(0)), maxBytes = 1024, nowMs = now + 2)
       assertTrue(resEmpty is TorrentImportHelper.CopyResult.Failed)
-      assertFalse(File(File(dir, TorrentImportHelper.SUBDIR), "import_${now + 2}.torrent").exists())
+      assertEquals(listOf(resOk.file), resOk.file.parentFile!!.listFiles()!!.toList())
+
+      val broken = object : java.io.InputStream() {
+        override fun read(): Int = throw java.io.IOException("中断")
+      }
+      assertTrue(TorrentImportHelper.copyBounded(dir, broken) is TorrentImportHelper.CopyResult.Failed)
+      assertEquals(listOf(resOk.file), resOk.file.parentFile!!.listFiles()!!.toList())
 
       // sweepStale：24h+ 的孤儿 .torrent 清理，受保护活跃任务来源/新鲜文件/非 .torrent 均保留
       val tDir = File(dir, "sweep").apply { mkdirs() }

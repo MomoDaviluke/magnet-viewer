@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 仅暴露应用内部存储下的 magnet/ 目录，用于系统分享与外部打开已完成文件 -->
-    <files-path name="magnet_files" path="magnet/" />
+    <files-path name="downloads" path="magnet/cache/downloads/" />
+    <files-path name="preview" path="magnet/cache/.preview/" />
 </paths>

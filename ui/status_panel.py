@@ -1,6 +1,7 @@
 """底部状态面板：会话状态 / 做种 / 速度 / 缓冲。"""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from core.models import human_size
@@ -12,6 +13,7 @@ class StatusPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("statusBar")
         self.state = QLabel("空闲 —— 粘贴磁力链或打开 .torrent 文件开始解析")
+        self.state.setTextFormat(Qt.PlainText)
         self.peers = QLabel("做种 - · 连接 -")
         self.speed = QLabel("速度 0 B/s")
         self.total_speed = QLabel("")

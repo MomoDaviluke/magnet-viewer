@@ -23,12 +23,12 @@ libtorrent 会话生命周期 + 网络参数装配（代理/加密/入站/连接
 
 签名：`build_session_settings(listen_port, active_downloads, proxy=None, port_mapping=False, listen_interface="") -> dict`。
 libtorrent **2.1.x 用 dict 配置**（`settings_pack` 已移除），顺序有意义：
-基线（listen/DHT/LSD/UPnP/NAT-PMP/connections_limit 300/alert_queue_size 5000/active_downloads）
-→ `PEER_DISCOVERY_SETTINGS` → `THROUGHPUT_SETTINGS` → **最后** `lt_proxy_settings(proxy)`（代理能覆盖 `proxy_*` 键，必须最后写）。
+基线（listen/connections_limit 300/alert_queue_size 5000/active_downloads）
+→ `PEER_DISCOVERY_SETTINGS` → `THROUGHPUT_SETTINGS` → **最后** `session_proxy_settings(proxy, port_mapping)`（代理能覆盖 `proxy_*` 键，必须最后写）。
 
 ## 2. 端口回退（`SessionCore.start`，`core/session.py:333-363`）
 
-固定端口构造失败（`OSError`/`RuntimeError`，最常见是 6881 被占）→ **回退随机端口**（`listen_interfaces = host:0`）重试一次；
+固定端口构造失败（`OSError`/`RuntimeError`，最常见是 6881 被占）→ **回退随机端口**（`listen_interfaces = 无显式网卡时 0.0.0.0:0，否则使用绑定地址的随机端口`）重试一次；
 第二次仍失败**不再降级**，记日志后抛 `RuntimeError` 带两级原因。**这是唯一的两级回退，没有第三条路。**
 
 ## 3. 代理参数（`lt_proxy_settings`，`core/config.py` 尾部）
@@ -36,12 +36,13 @@ libtorrent **2.1.x 用 dict 配置**（`settings_pack` 已移除），顺序有�
 类型映射 `LT_PROXY_TYPES = {"none":0,"socks4":1,"socks5":2,"socks5_pw":3,"http":4,"http_pw":5}`（`core/config.py:74`）。
 有用户名时自动升级为 `*_pw` 变体（`:229-231`）。子开关：`proxy_peer_connections`（= `proxy_peer`，隐私关键）、
 `proxy_tracker_connections=True`（恒定开启）。密码经 DPAPI 解出后传入。
+启动和热切换统一在 session_proxy_settings 叠加隐私策略。有效代理启用 force_proxy、anonymous_mode，关闭 DHT、LSD、UPnP、NAT-PMP。此时修改端口映射只记住偏好，关闭代理时恢复发现和映射偏好。
 
 ## 4. 热更新入口（`SessionCore`，只有三个）
 
 | 方法 | 行 | 热更内容 |
 |---|---|---|
-| `apply_proxy(proxy)` | `:483` | 整套代理设置（`ses.apply_settings(lt_proxy_settings(...))`） |
+| `apply_proxy(proxy)` | `:483` | 整套代理设置（`ses.apply_settings(session_proxy_settings(...))`） |
 | `apply_rate_limit(kbps)` | `:501` | `download_rate_limit`（**× 1024 → bytes/s**，0=不限） |
 | `apply_port_mapping(enabled)` | `:517` | `enable_upnp` + `enable_natpmp` |
 
@@ -88,8 +89,8 @@ libtorrent **2.1.x 用 dict 配置**（`settings_pack` 已移除），顺序有�
 | `logging_enabled` | `True` | bool | 保存即生效 |
 | `ui_theme` | `"light"` | str | light/dark/system，保存即热切换 |
 | `port_mapping` | `True` | bool | UPnP/NAT-PMP；**2026-10-13 性能实测后默认改为开启**，保存即热生效 |
-| `listen_interface` | `""` | str | 出口网卡 IP，空=0.0.0.0；**会话启动时固定，重启生效** |
-| `extra_trackers` | `False` | bool | 追加 HTTP/HTTPS 兜底 tracker；**下次添加任务时生效** |
+| `listen_interface` | `""` | str | 出口网卡 IP，空=IPv4、IPv6 双栈；**会话启动时固定，重启生效** |
+| `extra_trackers` | `True` | bool | 追加 HTTP/HTTPS 兜底 tracker；**下次添加任务时生效** |
 
 > ⚠ 本章旧版列出的 `cache_mode` / `cache_quota_bytes` / `cache_keep_preview` **都不是配置键**。
 > 缓存上限的真名是 `cache_limit_mb`，缓存模式的真名是 `preview_cache_mode`。
@@ -119,7 +120,7 @@ libtorrent **2.1.x 用 dict 配置**（`settings_pack` 已移除），顺序有�
       running = True → alert 循环线程启动              （含 metadata_received / finished / save_resume_data 分发）
 
 改设置（热更新三条路）:
-  apply_proxy(proxy)            :483   → ses.apply_settings(lt_proxy_settings(proxy))
+  apply_proxy(proxy)            :483   → ses.apply_settings(session_proxy_settings(proxy, port_mapping))
   apply_rate_limit(kbps)        :501   → ses.apply_settings({"download_rate_limit": kbps*1024})
   apply_port_mapping(enabled)   :517   → ses.apply_settings({"enable_upnp":…, "enable_natpmp":…})
   （其余键：改缓存目录/并发/下载目录/监听网卡 → 重启；cache_limit_mb → 下次切预览；preview_cache_mode → 下次关预览）

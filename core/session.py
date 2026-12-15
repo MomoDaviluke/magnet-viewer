@@ -28,7 +28,7 @@ from typing import Any, Callable
 import libtorrent as lt
 
 from . import proxycheck
-from .config import lt_proxy_settings
+from .config import session_proxy_settings
 from .logutil import log_exception, log_warning
 from .states import (STATE_COMPLETED, STATE_DOWNLOADING, STATE_FAILED,
                      STATE_PAUSED, STATE_STOPPED)
@@ -254,17 +254,13 @@ def build_session_settings(listen_port: int, active_downloads: int,
     """
     settings = {
         "listen_interfaces": _listen_interfaces(listen_interface, listen_port),
-        "enable_dht": True,
-        "enable_lsd": True,
-        "enable_upnp": bool(port_mapping),
-        "enable_natpmp": bool(port_mapping),
         "connections_limit": 300,
         "alert_queue_size": 5000,
         "active_downloads": active_downloads,
     }
     settings.update(PEER_DISCOVERY_SETTINGS)
     settings.update(THROUGHPUT_SETTINGS)
-    settings.update(lt_proxy_settings(proxy))
+    settings.update(session_proxy_settings(proxy, port_mapping))
     mask = alert_category_mask()
     if mask:
         settings["alert_mask"] = mask
@@ -510,11 +506,12 @@ class SessionCore:
         if ses is None:
             return
         try:
-            ses.apply_settings(lt_proxy_settings(proxy))
+            ses.apply_settings(session_proxy_settings(proxy, getattr(d, "port_mapping", False)))
         except (RuntimeError, TypeError, ValueError) as e:
             # RuntimeError：libtorrent 会话失效实测；TypeError/ValueError：
             # 代理参数畸形时 lt_proxy_settings 转换失败。应用失败不影响主会话
             log_warning("fetcher.apply_proxy", f"代理设置应用失败：{e}")
+            return
         self._start_proxy_check(proxy)
 
     def apply_rate_limit(self, kbps: int) -> None:
@@ -544,10 +541,12 @@ class SessionCore:
         期间 ``portmap_alert`` / ``portmap_error_alert`` 是唯一的成败信号。
         """
         d = self.deps
+        d.port_mapping = bool(enabled)
         ses = d.ses_get()
         if ses is None:
             return
         try:
+            enabled = enabled and self._proxy is None
             ses.apply_settings({"enable_upnp": bool(enabled),
                                 "enable_natpmp": bool(enabled)})
         except RuntimeError as e:  # libtorrent 会话失效时实测抛 RuntimeError

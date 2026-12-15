@@ -27,6 +27,8 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -185,13 +187,22 @@ fun MagnetScreen(
       }
     }
 
-  // 消费系统外部唤起（浏览器 magnet: 链接 / 本地 .torrent / 分享文本）
-  LaunchedEffect(incoming?.seq) {
-    val link = incoming ?: return@LaunchedEffect
-    IncomingLinkBus.consume(link.seq)
-    if (viewModel.handleIncomingLink(link.magnetUri, link.torrentUri)) {
-      pushRoute(TaskDetailRoute())
-    }
+  incoming?.let { link ->
+    val cancel = { IncomingLinkBus.dismiss(link) }
+    AlertDialog(
+      onDismissRequest = cancel,
+      title = { Text("解析外部资源？") },
+      text = { Text(link.summary() + "\n确认后将读取资源并连接网络。") },
+      confirmButton = {
+        TextButton(
+          enabled = viewModel.settingsReady && !state.busy,
+          onClick = {
+            if (IncomingLinkBus.confirm(link, viewModel::resolveConfirmedLink)) pushRoute(TaskDetailRoute())
+          },
+        ) { Text("确认解析") }
+      },
+      dismissButton = { TextButton(onClick = cancel) { Text("取消") } },
+    )
   }
 
   // 若在画廊路由被外部关闭状态，保持栈一致

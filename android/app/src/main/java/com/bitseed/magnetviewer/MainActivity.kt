@@ -17,7 +17,13 @@ data class IncomingLink(
   val seq: Int,
   val magnetUri: String? = null,
   val torrentUri: Uri? = null,
-)
+) {
+  fun summary(): String {
+    val source = magnetUri ?: torrentUri?.lastPathSegment.orEmpty()
+    return source.replace(Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"), "")
+      .take(100).ifBlank { "外部种子文件" }
+  }
+}
 
 /** Activity → Compose 导航宿主的单向消费事件总线。 */
 object IncomingLinkBus {
@@ -26,19 +32,19 @@ object IncomingLinkBus {
   val pending: StateFlow<IncomingLink?> = _pending.asStateFlow()
 
   fun postMagnet(uri: String) {
-    _pending.value = IncomingLink(seq.incrementAndGet(), magnetUri = uri)
+    _pending.compareAndSet(null, IncomingLink(seq.incrementAndGet(), magnetUri = uri))
   }
 
   fun postTorrent(uri: Uri) {
-    _pending.value = IncomingLink(seq.incrementAndGet(), torrentUri = uri)
+    _pending.compareAndSet(null, IncomingLink(seq.incrementAndGet(), torrentUri = uri))
   }
 
-  fun consume(targetSeq: Int) {
-    val cur = _pending.value
-    if (cur != null && cur.seq == targetSeq) {
-      _pending.value = null
-    }
+  fun dismiss(link: IncomingLink) {
+    _pending.compareAndSet(link, null)
   }
+
+  fun confirm(link: IncomingLink, enqueue: (IncomingLink) -> Boolean): Boolean =
+    _pending.compareAndSet(link, null) && enqueue(link)
 }
 
 class MainActivity : ComponentActivity() {

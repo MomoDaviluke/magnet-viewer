@@ -12,7 +12,7 @@
 - 元数据缓存命中需要 `<cache>/.meta/<ih>.torrent` 存在且可解码
 
 # 子功能
-1. **两入口解析**：`resolve(source)`（`core/resolver.py:132`）按来源分派——本地 `.torrent` 走后台线程 `core/parser.py` bdecode；
+1. **两入口解析**：`resolve(source)`（`core/resolver.py:132`）按来源分派——本地 `.torrent` 走后台线程 `core/parser.py`，先检查文件大小，最多读取 32 MiB + 1 字节，超出 32 MiB 拒绝解码；
    磁力链走 `add_torrent` + `upload_mode` + 等 `metadata_received_alert`。
 2. **gen 换代防竞态**：`begin_resolve()`（`:148`）在 `:201` 执行 `reg.gen += 1`；旧解析完成后必须**自弃**（比对 gen）。
    三类旧任务处置：下载任务（含 META_FETCH 等待）→ 保留运行仅换焦点；已就绪 review 任务 → pause + `upload_mode` 降级；
@@ -46,7 +46,7 @@ resolve(source):
 
 on_metadata_received(rec):            # core/resolver.py:384
   幂等：rec.result 已存在则跳过
-  清单构造：单文件不套前缀；真多文件剥根段；路径净化（safe_rel_path）；total_size 排除 .pad
+  清单构造：单文件不套前缀；真多文件剥根段；路径净化（safe_rel_path 在分段判定前剔除 Unicode Cc、Cf 字符）；total_size 排除 .pad
   元数据先落 .meta
   下载任务 → 保持 PAUSED 或 DOWNLOADING；更新清单；request_resume；激活下载
   review 任务 → READY（桌面）

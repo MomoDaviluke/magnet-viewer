@@ -40,7 +40,20 @@ data class ProxySettings(
   val password: String? = null,
   val peerConnections: Boolean = false,
   val trackerConnections: Boolean = false,
-)
+) {
+  // 2.1.0-39 无 force_proxy 枚举，以实际代理类型决定会话策略。
+  val forceProxy get() = proxyType != LtProxyType.NONE
+  val anonymousMode get() = forceProxy
+  val enableDht get() = !forceProxy
+  val enableLsd get() = !forceProxy
+  fun mapping(enabled: Boolean) = portMappingPlan(enabled && !forceProxy)
+}
+
+/** 会话不允许旧版 peer=false 配置绕过代理。 */
+internal fun sessionProxy(cfg: ProxyConfig?): ProxySettings {
+  val settings = proxySettingsFor(cfg)
+  return settings.copy(peerConnections = settings.forceProxy)
+}
 
 /**
  * 代理配置 → libtorrent 设置（桌面 `core/config.py:lt_proxy_settings` 的逐条移植，纯函数）。

@@ -40,8 +40,8 @@
 | 16 | `logging_enabled` | `True` | bool | | 保存即生效 | `:530` | `logutil.set_enabled` |
 | 17 | `ui_theme` | `"light"` | str | | **保存即热切换** | `:535` | `apply_theme(app, mode)` |
 | 18 | `port_mapping` | **`True`** | bool | | **保存即热更新** | `:519` | `apply_port_mapping` → `enable_upnp`/`enable_natpmp`（`session.py:532-533`） |
-| 19 | `listen_interface` | `""` | str | | **重启**（会话启动固定） | `:520` | `_listen_host()` 绑出口网卡（`session.py:212`） |
-| 20 | `extra_trackers` | `False` | bool | | **下次添加任务** | `:521` | 无 `tr=` 时追加 `FALLBACK_TRACKERS` |
+| 19 | `listen_interface` | `""` | str | | **重启**（会话启动固定） | `:520` | `_listen_interfaces()` 绑出口网卡（`session.py:212`） |
+| 20 | `extra_trackers` | `True` | bool | | **下次添加任务** | `:521` | 去重追加 `FALLBACK_TRACKERS` |
 
 **关键历史变动**：`port_mapping` 默认值 **`False` → `True`**（v1.1.1，`core/config.py:43-49` 注释留证）：实测关闭时同一冷门种子前 66s 仅 1–10KB/s、开启后 69s 起跳到 1.5MB/s——**入站可达是下载速率第一瓶颈**。这是「默认值被实测推翻」的典型，判「下载慢」时必须先确认它没被用户关掉。
 
@@ -82,7 +82,7 @@ register_config_key(key: str, default, validator=None) -> None
 | `clear_cache_on_exit` | 安卓无「退出」语义（`LowMemory` 由系统回收），本机登记为未接线 |
 | `default_concurrency` | 安卓不暴露并发数（固定值） |
 | `seed_after_complete` | 安卓 `BtEngine` 未接线做种开关 |
-| `listen_interface` | 安卓绑 `0.0.0.0`，无多网卡出口选择（`local.properties` 时代已定） |
+| `listen_interface` | 安卓默认双栈监听，无多网卡出口选择（`local.properties` 时代已定） |
 
 安卓另有桌面无的键：`SettingsKeys` 之外还有 DataStore 内部键（首次运行标记、`versionCode` 等），**不属于公开配置面**，改前先读 `SettingsStore.kt:225-245` 的加载映射。
 
@@ -172,6 +172,6 @@ reg query "HKCU\Software\Bitseed\MagnetViewer" /s | findstr /i "<测试口令>"
 - **`proxy_pass` 读出的是解密后明文**：`get` 里做了 `unprotect`（`:162`），日志/UI 里打印它是泄密。
 - **keys 是「逐字冻结」的历史契约**：`DEFAULTS` 注释（`:15-18`）明写「新增键请走 `register_config_key()`，本表只留历史契约」——不要在 `DEFAULTS` 里随手加。
 - **`port_mapping` 默认 `True` 是实测裁决**：有隐私诉求的用户会主动关；诊断「下载慢」时先确认它没被关（这是第一瓶颈）。
-- **`listen_interface` 留空 = 0.0.0.0**：多网卡/VPN 环境不显式绑定会让 libtorrent 从虚拟网卡绕行出境（实测有 `vgate0`/Hyper-V/TAP 网卡）。
+- **`listen_interface` 留空 = IPv4、IPv6 双栈**：多网卡/VPN 环境不显式绑定会让 libtorrent 从虚拟网卡绕行出境（实测有 `vgate0`/Hyper-V/TAP 网卡）。
 - **`download_rate_limit` 配置单位 KB/s、libtorrent 单位 bytes/s**：`apply_rate_limit` 内 `×1024`；手写 `apply_settings` 漏乘 = 1000 倍误差。
-- **`extra_trackers` 只在**无 `tr=`**的磁力链上注入**：带 `tr=` 的磁力链不追加，别以为开了就一定多 tracker。
+- **公共 tracker 默认合并**：保留已有 tr=，按 URL 去重追加。关闭额外 tracker 后仍追加 UDP 列表。
