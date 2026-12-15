@@ -852,6 +852,122 @@ class BtEngine(private val listener: Listener) : EngineControl {
     }
   }
 
+  /**
+   * 解析本地 `.torrent` 文件（补齐跨端能力缺口 C16）：
+   * 元数据已在文件中，直接解码 [TorrentInfo] 注入会话（`UPLOAD_MODE | DEFAULT_DONT_DOWNLOAD`），
+   * 秒出文件清单、不下载本体，与磁力链复用同一任务注册表与缓存体系。
+   */
+  fun addTorrentFile(torrentFile: File, cacheRoot: File): File? {
+    if (!ensureStarted()) {
+      log("加本地种子中止：会话不可用")
+      return null
+    }
+    this.cacheRoot = cacheRoot
+    if (!torrentFile.isFile || torrentFile.length() <= 0L) {
+      listener.onMetadataError("种子文件不存在或为空")
+      return null
+    }
+    val ti =
+      try {
+        TorrentInfo(torrentFile)
+      } catch (e: Throwable) {
+        log("本地种子解码失败：" + (e.message ?: e.javaClass.simpleName))
+        listener.onMetadataError("种子文件解析失败：" + (e.message ?: e.javaClass.simpleName))
+        return null
+      }
+    if (!ti.isValid()) {
+      listener.onMetadataError("种子文件无效或已损坏")
+      return null
+    }
+    val ih =
+      try {
+        val hashes = ti.infoHashes()
+        val sha = if (hashes.hasV1()) hashes.getV1() else hashes.getBest()
+        sha?.toString()?.trim()?.lowercase().orEmpty()
+      } catch (e: Throwable) {
+        ""
+      }
+    if (ih.isEmpty()) {
+      listener.onMetadataError("无法提取种子 info_hash")
+      return null
+    }
+    // 已在任务列表 → 复用并聚焦（与 addMagnet 去重口径一致）
+    val existing = taskOf(ih)
+    if (existing != null) {
+      focusTaskImpl(existing.infoHash)
+      val done = existing.result
+      if (done != null) listener.onMetadataReady(existing.infoHash, done, true, existing.download)
+      listener.onStatus("该资源已在任务列表（复用既有任务，不重复建）")
+      publishActivity()
+      return existing.saveDir ?: previewDir(cacheRoot, ih)
+    }
+    val dir = previewDir(cacheRoot, ih)
+    if (!dir.exists() && !dir.mkdirs()) {
+      listener.onMetadataError("无法创建落盘目录：${dir.path}")
+      return null
+    }
+    return try {
+      val atp = AddTorrentParams()
+      atp.setSavePath(dir.path)
+      alignParamsToTorrentInfo(atp, ti)
+      atp.setTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers))
+      atp.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
+      val ec = ErrorCode(org.libtorrent4j.swig.error_code())
+      val h = SessionHandle(manager.swig()).addTorrent(atp, ec)
+      if (ec.isError || h == null || !h.isValid()) {
+        listener.onMetadataError("加入本地种子失败：${ec.getMessage()}")
+        return null
+      }
+      val task =
+        registerTask(
+          infoHash = ih,
+          handle = h,
+          saveDir = dir,
+          source = torrentFile.absolutePath,
+          download = false,
+          priority = 0,
+          state = STATE_META_FETCH,
+        )
+      registerHandleAliases(task, h)
+      focusTaskImpl(task.infoHash)
+      reapplyRateLimitToTasks()
+      onMetadataReceived(h)
+      publishActivity()
+      dir
+    } catch (e: Throwable) {
+      log("加本地种子异常：" + (e.message ?: e.javaClass.simpleName))
+      listener.onMetadataError("加入本地种子失败：" + (e.message ?: e.javaClass.simpleName))
+      null
+    }
+  }
+
+  /** 查询指定任务下某个文件的磁盘路径与是否已完整落盘（加 taskLock 快照，防并发撕裂）。 */
+  fun fileDiskStatus(infoHash: String, fileIndex: Int): Pair<File, Boolean>? {
+    val snap =
+      synchronized(taskLock) {
+        val t = taskOf(infoHash) ?: return null
+        val res = t.result ?: return null
+        val f = res.files.firstOrNull { it.index == fileIndex } ?: return null
+        val dir = t.saveDir ?: return null
+        Triple(File(dir, f.path.replace('/', File.separatorChar)), f.size, Pair(t.handle, t.state))
+      }
+    val (disk, size, handleAndState) = snap
+    val (h, state) = handleAndState
+    val done =
+      try {
+        if (h != null && isHandleUsable(h)) {
+          val fp = h.fileProgress()
+          val got = if (fileIndex in fp.indices) fp[fileIndex] else 0L
+          disk.isFile && (size <= 0L || got >= size)
+        } else {
+          disk.isFile && disk.length() >= size && state == STATE_COMPLETED
+        }
+      } catch (_: Throwable) {
+        false
+      }
+    return disk to done
+  }
+
   /** `parse_magnet_uri` 结果里的 info_hash（未 add 之前即可用；拿不到返回 ""）。 */
   private fun infoHashOf(atp: AddTorrentParams): String =
     try {
@@ -1603,7 +1719,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       try {
         if (!t.download) {
           if (hasMeta) {
-            val n = ti?.numFiles() ?: 0
+            val n = ti.numFiles()
             if (n > 0) h.prioritizeFiles(Priority.array(Priority.IGNORE, n))
             h.pause()
             h.unsetFlags(TorrentFlags.AUTO_MANAGED)

@@ -138,6 +138,11 @@ class StreamServer(
     )
   private val running = AtomicBoolean(false)
   private var acceptThread: Thread? = null
+  /**
+   * Keep-Alive 并发上限（最多占固定线程池的一半，防止空闲 Keep-Alive 连接占满全池破坏 C32）。
+   * 拿不到 Keep-Alive 许可的连接优雅回退为 `Connection: close`，零阻塞、零 503。
+   */
+  private val keepAlivePermits = java.util.concurrent.Semaphore(if (maxConcurrency <= 1) 0 else maxConcurrency / 2)
 
   // ---- 写空闲看门狗（审计 2026-09-29 P2）--------------------------------
   // Java Socket 没有写超时 API（soTimeout 只管读）：对端停止读取（播放器
@@ -234,6 +239,11 @@ class StreamServer(
   override fun close() {
     running.set(false)
     runCatching { server.close() }
+    // 主动关闭全部活跃 socket，立刻打断阻塞在 SocketInputStream.read() / write() 上的工作线程
+    for (s in activeWrites.keys.toList()) {
+      runCatching { s.close() }
+    }
+    activeWrites.clear()
     pool.shutdownNow()
     // C32：等待线程也要中断（waitForReady 捕获 InterruptedException → 立即交出
     // 已就绪前缀返回，等效桌面 stop_evt 的「等待中的请求立即交出、不耗满 20s」）
@@ -258,9 +268,9 @@ class StreamServer(
   private val servingPermits = java.util.concurrent.Semaphore(maxOf(1, maxConcurrency))
 
   /** 转入「写 body」阶段（对齐桌面 `_enter_serving`）：额度已满 → 503 overloaded。 */
-  private fun enterServing(out: OutputStream): Boolean {
+  private fun enterServing(out: OutputStream, keepAlive: Boolean = false): Boolean {
     if (servingPermits.tryAcquire()) return true
-    writeNotReady(out, why = "overloaded")
+    writeNotReady(out, why = "overloaded", keepAlive = keepAlive)
     return false
   }
 
@@ -289,71 +299,94 @@ class StreamServer(
 
   private fun handle(socket: Socket) {
     var handedOff = false
+    var holdsKeepAlivePermit = false
     try {
       socket.tcpNoDelay = true
-      // S5（2026-09-18）：读请求阶段的 socket 超时 —— 防「连上却不发请求」的
-      // 僵尸连接**永久占住线程**。固定线程池下 N 条这种连接即可冻结整个服务，
-      // 且并发上限根本约束不到它们（限额是在请求处理里才抢的）。
-      // 取值对齐桌面 `_StreamHandler.timeout = 15s`；测试可经构造参数调小。
-      socket.soTimeout = maxOf(1, readTimeoutMs)
       val input = socket.getInputStream().buffered()
-      val requestLine = readLine(input) ?: return
-      val headers = readHeaders(input)
-      // 请求读完 → **取消读超时**：写 body 期间播放器可能长时间暂停不读，
-      // 带超时的 write 到点会把传输截断（与桌面 `_send_file` 同款处理）。
-      // 但写阶段完全无超时的代价是：对端停止读取时 write 永久阻塞在 TCP
-      // 发送缓冲满，固定线程池被逐步占满（soTimeout 管不了写）。改为
-      // 「soTimeout=0 + 写空闲看门狗」：60s 无写出由 sweepWrites close 连接，
-      // 阻塞中的 write 抛 SocketException 走下方 catch 收场。
-      socket.soTimeout = 0
       val lastWriteNs = AtomicLong(System.nanoTime())
       activeWrites[socket] = lastWriteNs
       val out = FeedDogOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024), lastWriteNs)
-      val parts = requestLine.trim().split(" ")
-      if (parts.size < 2) {
-        writeStatus(out, 400, "Bad Request")
-        return
-      }
-      val method = parts[0].uppercase(Locale.ROOT)
-      val target = parts[1]
-      if (method != "GET" && method != "HEAD") {
-        writeStatus(out, 405, "Method Not Allowed")
-        return
-      }
-      if (!authorized(target, headers)) {
-        writeStatus(out, 403, "Forbidden")
-        return
-      }
-      val resolved = resolvePath(target)
-      if (resolved == null) {
-        writeStatus(out, 403, "Forbidden")
-        return
-      }
-      val file = File(resolved)
-      if (!file.isFile) {
-        writeStatus(out, 404, "Not Found")
-        return
-      }
-      val rangeHeader = headers["range"]
-      val sendBody = method == "GET"
-      // C32（对齐桌面 stream_server.py:315-354 两类额度分账）：需要等数据的请求
-      // 移交等待池，**服务线程立即归还**——8 个慢等待者不再饿死可即时服务的请求。
-      // 等待池饱和（maxConcurrency×4）→ 503 overloaded（绝不无界排队）。
-      if (needsWait(file, rangeHeader)) {
-        try {
-          waitPool.execute { serveOnWaitThread(socket, out, file, rangeHeader, sendBody) }
-          handedOff = true
-        } catch (e: RejectedExecutionException) {
-          writeNotReady(out, why = "overloaded")
+      // C34 闭环：有界 HTTP/1.1 Keep-Alive（最多一半工作线程可保活，空闲读超时 4s），
+      // 既让 ExoPlayer 高频 Range 探测复用 TCP 连接，又绝不饿死 C32 固定池。
+      var served = 0
+      while (served < MAX_KEEP_ALIVE_REQUESTS && running.get()) {
+        socket.soTimeout =
+          if (served == 0) maxOf(1, readTimeoutMs)
+          else minOf(maxOf(1, readTimeoutMs), KEEP_ALIVE_IDLE_TIMEOUT_MS)
+        val requestLine =
+          try {
+            readLineStrict(input)
+          } catch (_: java.net.SocketTimeoutException) {
+            return
+          } catch (_: LineTooLongException) {
+            writeStatus(out, 414, "URI Too Long", keepAlive = false)
+            return
+          } ?: return
+        val headers =
+          try {
+            readHeadersStrict(input)
+          } catch (_: java.net.SocketTimeoutException) {
+            return
+          } catch (_: LineTooLongException) {
+            writeStatus(out, 431, "Request Header Fields Too Large", keepAlive = false)
+            return
+          } ?: return
+        // 请求读完 → 取消读超时，写阶段由 60s 写空闲看门狗兜底。
+        socket.soTimeout = 0
+        lastWriteNs.set(System.nanoTime())
+        val parts = requestLine.trim().split(" ")
+        if (parts.size < 2) {
+          writeStatus(out, 400, "Bad Request", keepAlive = false)
+          return
         }
-      } else {
-        serveFile(out, file, rangeHeader, sendBody)
+        val method = parts[0].uppercase(Locale.ROOT)
+        val target = parts[1]
+        val httpVer = parts.getOrNull(2)?.uppercase(Locale.ROOT) ?: "HTTP/1.0"
+        val connHdr = headers["connection"]?.lowercase(Locale.ROOT).orEmpty()
+        val clientWantsKeepAlive = httpVer == "HTTP/1.1" && !connHdr.contains("close")
+        if (method != "GET" && method != "HEAD") {
+          writeStatus(out, 405, "Method Not Allowed", keepAlive = false)
+          return
+        }
+        if (!authorized(target, headers)) {
+          writeStatus(out, 403, "Forbidden", keepAlive = false)
+          return
+        }
+        val resolved = resolvePath(target)
+        if (resolved == null) {
+          writeStatus(out, 403, "Forbidden", keepAlive = false)
+          return
+        }
+        val file = File(resolved)
+        if (!file.isFile) {
+          writeStatus(out, 404, "Not Found", keepAlive = false)
+          return
+        }
+        val rangeHeader = headers["range"]
+        val sendBody = method == "GET"
+        // C32：需要等数据的请求移交等待池（响应走 Connection: close，写完即关，不长占等待池线程）。
+        if (needsWait(file, rangeHeader)) {
+          try {
+            waitPool.execute { serveOnWaitThread(socket, out, file, rangeHeader, sendBody) }
+            handedOff = true
+          } catch (e: RejectedExecutionException) {
+            writeNotReady(out, why = "overloaded", keepAlive = false)
+          }
+          return
+        }
+        served++
+        var keep = clientWantsKeepAlive && served < MAX_KEEP_ALIVE_REQUESTS && running.get()
+        if (keep && !holdsKeepAlivePermit) {
+          holdsKeepAlivePermit = keepAlivePermits.tryAcquire()
+          if (!holdsKeepAlivePermit) keep = false
+        }
+        val clean = serveFile(out, file, rangeHeader, sendBody, keepAlive = keep)
+        if (!keep || !clean) return
       }
     } catch (e: Throwable) {
-      // 播放器中断请求属正常行为（连接被对端关闭/超时），静默即可。
-      // 写空闲看门狗 close 连接引发的 SocketException 也走这里收场。
       log("连接异常（忽略）：${e.javaClass.simpleName}: ${e.message}")
     } finally {
+      if (holdsKeepAlivePermit) keepAlivePermits.release()
       if (!handedOff) {
         activeWrites.remove(socket)
         runCatching { socket.close() }
@@ -364,7 +397,7 @@ class StreamServer(
   /** 等待池线程：慢路径（等数据就绪 → 写响应）。socket 由本线程负责关闭。 */
   private fun serveOnWaitThread(socket: Socket, out: OutputStream, file: File, rangeHeader: String?, sendBody: Boolean) {
     try {
-      serveFile(out, file, rangeHeader, sendBody)
+      serveFile(out, file, rangeHeader, sendBody, keepAlive = false)
     } catch (e: Throwable) {
       log("等待线程连接异常（忽略）：${e.javaClass.simpleName}: ${e.message}")
     } finally {
@@ -373,23 +406,34 @@ class StreamServer(
     }
   }
 
-  private fun serveFile(out: OutputStream, file: File, rangeHeader: String?, sendBody: Boolean) {
+  /** 返回 true 表示整条响应完整发出且连接可安全复用；false 表示出错/短写，调用方必须断连。 */
+  private fun serveFile(
+    out: OutputStream,
+    file: File,
+    rangeHeader: String?,
+    sendBody: Boolean,
+    keepAlive: Boolean = false,
+  ): Boolean {
     val logical = file.length()
-    when (val spec = parseRangeHeader(rangeHeader, logical)) {
-      is RangeSpec.Unsatisfiable ->
+    return when (val spec = parseRangeHeader(rangeHeader, logical)) {
+      is RangeSpec.Unsatisfiable -> {
         writeStatus(
           out, 416, "Range Not Satisfiable",
           listOf("Content-Range" to unsatisfiedRangeHeader(logical), "X-Why" to "range"),
+          keepAlive = keepAlive,
         )
-      is RangeSpec.None -> serveOpening(out, file, logical, sendBody)
+        true
+      }
+      is RangeSpec.None -> serveOpening(out, file, logical, sendBody, keepAlive)
       is RangeSpec.Bounded -> {
         val start = spec.start
         if (start >= logical) {
           writeStatus(
             out, 416, "Range Not Satisfiable",
             listOf("Content-Range" to unsatisfiedRangeHeader(logical), "X-Why" to "range"),
+            keepAlive = keepAlive,
           )
-          return
+          return true
         }
         // 开区间（`bytes=a-`）必须自己定一个有界终点：无上界的请求永远等不到「全落盘」。
         var end = if (spec.openEnded) minOf(logical - 1, start + openEndedCapBytes - 1) else spec.endInclusive
@@ -397,31 +441,27 @@ class StreamServer(
         val ready = waitForReady(file, start, end + 1, logical)
         if (ready <= start) {
           // C33（对齐桌面 core/stream_server.py:433-438）起点无数据的细分：
-          // 整文件连头部前缀都没有 → 503（可重试）；有前缀但**请求起点**未就绪 → 416
-          // （区间不满足，播放器据此换请求而不是无脑重试同一段）。
           val pm = pieceMapOf(file)
           val contig = if (pm != null) contiguousBytesOf(pm) else 0L
           if (contig > 0L) {
             writeStatus(
               out, 416, "Range Not Satisfiable",
               listOf("Content-Range" to unsatisfiedRangeHeader(logical), "X-Why" to "range"),
+              keepAlive = keepAlive,
             )
           } else {
-            writeNotReady(out, readyBytes = ready)
+            writeNotReady(out, readyBytes = ready, keepAlive = keepAlive)
           }
-          return
+          return true
         }
-        if (!enterServing(out)) return
+        if (!enterServing(out, keepAlive = false)) return false
         try {
           if (ready >= end + 1) {
-            // 目标区间已就绪：开区间可以顺带多发一些（`ready` 是以 logical 为界
-            // 的连续前缀，这是既有语义，别退化）；闭区间必须停在请求上界。
             if (spec.openEnded) end = maxOf(end, minOf(logical - 1, ready - 1))
           } else {
-            // 就绪不足：只回就绪部分 —— **合法短区间**，Content-Length 说实话。
             end = ready - 1
           }
-          writeRange(out, file, start, end, logical, sendBody)
+          writeRange(out, file, start, end, logical, sendBody, keepAlive)
         } finally {
           servingPermits.release()
         }
@@ -433,26 +473,29 @@ class StreamServer(
    * 无 Range 请求（播放器探测/首段读取）：等一个小的开播前缀就绪后，
    * 回**有界**的 206（Content-Range 总长仍是逻辑大小），绝不短写、绝不用 200 谎报整文件。
    */
-  private fun serveOpening(out: OutputStream, file: File, logical: Long, sendBody: Boolean) {
+  private fun serveOpening(
+    out: OutputStream,
+    file: File,
+    logical: Long,
+    sendBody: Boolean,
+    keepAlive: Boolean = false,
+  ): Boolean {
     if (logical <= 0) {
-      writeNotReady(out)
-      return
+      writeNotReady(out, keepAlive = keepAlive)
+      return true
     }
-    // 等「开播前缀目标」就绪；但返回值是以 logical 为界的**实际连续前缀**，
-    // 因此可以直接拿它决定 200 / 206 —— 不需要再查一次可用性
-    // （S6 后 pieceMapOf 挂增量视图：锚点推进摊销 O(1)，不再物化位图）。
     val want = minOf(logical, openingMinBytes)
     val ready = waitForReady(file, 0, want, logical)
     if (ready <= 0) {
-      writeNotReady(out)
-      return
+      writeNotReady(out, keepAlive = keepAlive)
+      return true
     }
-    if (!enterServing(out)) return
-    try {
+    if (!enterServing(out, keepAlive = false)) return false
+    return try {
       if (ready >= logical) {
-        writeFull(out, file, logical, sendBody)
+        writeFull(out, file, logical, sendBody, keepAlive)
       } else {
-        writeRange(out, file, 0, ready - 1, logical, sendBody)
+        writeRange(out, file, 0, ready - 1, logical, sendBody, keepAlive)
       }
     } finally {
       servingPermits.release()
@@ -531,26 +574,31 @@ class StreamServer(
 
   // ---------------------------------------------------------------- 响应
 
-  private fun commonHeaders(): List<Pair<String, String>> =
-    listOf(
-      "Accept-Ranges" to "bytes",
-      "Cache-Control" to "no-store",
-      "X-Content-Type-Options" to "nosniff",
-      "Connection" to "close",
-    )
+  private fun commonHeaders(keepAlive: Boolean = false): List<Pair<String, String>> =
+    if (keepAlive) {
+      val kaSecs = maxOf(1, minOf(readTimeoutMs, KEEP_ALIVE_IDLE_TIMEOUT_MS) / 1000)
+      listOf(
+        "Accept-Ranges" to "bytes",
+        "Cache-Control" to "no-store",
+        "X-Content-Type-Options" to "nosniff",
+        "Connection" to "keep-alive",
+        "Keep-Alive" to "timeout=$kaSecs, max=$MAX_KEEP_ALIVE_REQUESTS",
+      )
+    } else {
+      listOf(
+        "Accept-Ranges" to "bytes",
+        "Cache-Control" to "no-store",
+        "X-Content-Type-Options" to "nosniff",
+        "Connection" to "close",
+      )
+    }
 
-  /**
-   * 数据未就绪（或等待超时）→ **503 + `Retry-After`**，与桌面 `_respond_503` 同语义。
-   *
-   * 为什么不是 504（2026-09-18 改）：本服务**没有上游网关**，不存在「网关超时」；
-   * 语义上这里是「本端暂时还不能供数据，请稍后重试」。503 明确可重试，而 504 会把
-   * 排查方向带偏到「网关」上—— 桌面侧对同一条件早就在用 503，这里只是对齐。
-   *
-   * S8 诊断头（2026-09-27，对齐桌面）：`X-Why` = no-data（数据未就绪，当前唯一取值），
-   * `X-Ready-Bytes` = 从请求起点起连续就绪的字节数（对齐桌面 `_last_ready` 绝对口径）。
-   * 自定义头播放器按 HTTP 规范忽略。
-   */
-  private fun writeNotReady(out: OutputStream, why: String = "no-data", readyBytes: Long = 0L) {
+  private fun writeNotReady(
+    out: OutputStream,
+    why: String = "no-data",
+    readyBytes: Long = 0L,
+    keepAlive: Boolean = false,
+  ) {
     writeStatus(
       out, 503, "Buffering",
       listOf(
@@ -558,11 +606,18 @@ class StreamServer(
         "X-Why" to why,
         "X-Ready-Bytes" to readyBytes.toString(),
       ),
+      keepAlive = keepAlive,
     )
   }
 
-  private fun writeStatus(out: OutputStream, status: Int, reason: String, extra: List<Pair<String, String>> = emptyList()) {
-    val headers = commonHeaders() + extra + listOf("Content-Length" to "0")
+  private fun writeStatus(
+    out: OutputStream,
+    status: Int,
+    reason: String,
+    extra: List<Pair<String, String>> = emptyList(),
+    keepAlive: Boolean = false,
+  ) {
+    val headers = commonHeaders(keepAlive) + extra + listOf("Content-Length" to "0")
     writeHead(out, status, reason, headers)
   }
 
@@ -575,28 +630,42 @@ class StreamServer(
     out.flush()
   }
 
-  private fun writeFull(out: OutputStream, file: File, logical: Long, sendBody: Boolean) {
+  private fun writeFull(
+    out: OutputStream,
+    file: File,
+    logical: Long,
+    sendBody: Boolean,
+    keepAlive: Boolean = false,
+  ): Boolean {
     val headers =
-      commonHeaders() +
+      commonHeaders(keepAlive) +
         listOf(
           "Content-Type" to contentTypeFor(file.name),
           "Content-Length" to logical.toString(),
         )
     writeHead(out, 200, "OK", headers)
-    if (sendBody) sendFileBody(out, file, 0, logical)
+    return if (sendBody) sendFileBody(out, file, 0, logical) else true
   }
 
-  private fun writeRange(out: OutputStream, file: File, start: Long, endInclusive: Long, logical: Long, sendBody: Boolean) {
+  private fun writeRange(
+    out: OutputStream,
+    file: File,
+    start: Long,
+    endInclusive: Long,
+    logical: Long,
+    sendBody: Boolean,
+    keepAlive: Boolean = false,
+  ): Boolean {
     val length = endInclusive - start + 1
     val headers =
-      commonHeaders() +
+      commonHeaders(keepAlive) +
         listOf(
           "Content-Type" to contentTypeFor(file.name),
           "Content-Length" to length.toString(),
           "Content-Range" to contentRangeHeader(start, endInclusive, logical),
         )
     writeHead(out, 206, "Partial Content", headers)
-    if (sendBody) sendFileBody(out, file, start, length)
+    return if (sendBody) sendFileBody(out, file, start, length) else true
   }
 
   /**
@@ -741,6 +810,10 @@ class StreamServer(
      * 名义 10 × [DEFAULT_POLL_MS] = **0.5s**（与桌面 `STALL_POLLS` 同值同义）。
      */
     const val STALL_POLLS: Int = 10
+    /** 单条 Keep-Alive 连接最多复用的请求数（防单连接无限占用服务线程）。 */
+    const val MAX_KEEP_ALIVE_REQUESTS: Int = 64
+    /** Keep-Alive 后续请求的空闲读超时（4s，避免空闲连接长时间占住固定池线程）。 */
+    const val KEEP_ALIVE_IDLE_TIMEOUT_MS: Int = 4_000
     private const val CHUNK = 256 * 1024
 
     /** 每会话随机 token（URL 鉴权参数，防 DNS rebinding / 同机进程直连）。 */
@@ -805,28 +878,34 @@ class StreamServer(
     }
 
     private const val MAX_LINE = 8 * 1024
+    private const val MAX_HEADERS = 64
 
-    private fun readLine(input: InputStream): String? {
+    private class LineTooLongException : IOException("HTTP line exceeds $MAX_LINE bytes")
+
+    private fun readLineStrict(input: InputStream): String? {
       val sb = StringBuilder(64)
       while (true) {
         val c = input.read()
         if (c < 0) return if (sb.isEmpty()) null else sb.toString()
         if (c == '\n'.code) return sb.toString().trimEnd('\r')
-        if (sb.length >= MAX_LINE) return sb.toString()
+        if (sb.length >= MAX_LINE) throw LineTooLongException()
         sb.append(c.toChar())
       }
     }
 
-    private fun readHeaders(input: InputStream): Map<String, String> {
+    /** 读取全部请求头；遇对端半途 EOF 返回 null（调用方直接断连，不把残缺头送去鉴权）。 */
+    private fun readHeadersStrict(input: InputStream): Map<String, String>? {
       val out = HashMap<String, String>()
+      var count = 0
       while (true) {
-        val line = readLine(input) ?: break
-        if (line.isEmpty()) break
+        val line = readLineStrict(input) ?: return null
+        if (line.isEmpty()) return out
+        count++
+        if (count > MAX_HEADERS) throw LineTooLongException()
         val i = line.indexOf(':')
         if (i <= 0) continue
         out[line.substring(0, i).trim().lowercase(Locale.ROOT)] = line.substring(i + 1).trim()
       }
-      return out
     }
   }
 }

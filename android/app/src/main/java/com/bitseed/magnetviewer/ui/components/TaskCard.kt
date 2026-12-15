@@ -1,233 +1,412 @@
 package com.bitseed.magnetviewer.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.bitseed.magnetviewer.core.states.STATE_DOWNLOADING
+import com.bitseed.magnetviewer.core.states.STATE_META_FETCH
+import com.bitseed.magnetviewer.core.states.STATE_VALIDATE
+import com.bitseed.magnetviewer.theme.AppIcons
 import com.bitseed.magnetviewer.theme.LocalPal
 import com.bitseed.magnetviewer.theme.LocalShapes
 import com.bitseed.magnetviewer.ui.magnet.TaskRow
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.layout.heightIn
 
 /**
- * **TaskCard**（方案 B「一任务一卡」）：
- *
- * 大卡内主信息 = 大号百分比（20sp tabular，空 = 不显）+ 进度条 + 状态徽章 + 优先级（完成态禁用 +
- * 提示「完成不再影响速度」）+ 详情折叠（`expanded: Boolean`，默认收起，只显 12sp dim 摘要）+ 操作
- * （主操作 = tonal 蓝字）。失败态禁用「转正/暂停/继续」给「重试」（B-02）。
+ * 现代任务卡片（已清死参、修真实重试与统一 `isDownload` 口径）。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskCard(
   row: TaskRow,
   onFocus: (String) -> Unit = {},
+  onRetry: (String) -> Unit = onFocus,
   onPause: (String) -> Unit = {},
   onResume: (String) -> Unit = {},
   onPromote: (String) -> Unit = {},
   onRemove: (String) -> Unit = {},
   onPriority: (String, Int) -> Unit = { _, _ -> },
-  /** 详情折叠开关（B-04 收开发者文案 + 工程信息 一起进此处）。 */
-  onToggleDetail: (String) -> Unit = {},
-  /** 详情是否展开（默认收起）。 */
-  detailOpen: Boolean = false,
 ) {
   val pal = LocalPal.current
   val shapes = LocalShapes.current
+  val upper = row.state.uppercase()
   val failed = TaskCardLogic.isFailed(row.state)
-  val completionNote = TaskCardLogic.completionNote(row.state)
+  val completed = upper == TaskCardLogic.COMPLETED
+  val downloading = upper == STATE_DOWNLOADING || upper == STATE_META_FETCH || upper == STATE_VALIDATE
   val percentText = TaskCardLogic.percentText(row)
+  var menuOpen by remember { mutableStateOf(false) }
 
-  Column(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(shapes.shapeCard)
-        .background(pal.panel)
-        .clickable { onFocus(row.infoHash) }
-        .padding(18.dp)
+  SurfaceCard(
+    highlighted = row.focused,
+    modifier = Modifier.clickable { onFocus(row.infoHash) },
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
+      TintedIconBadge(
+        icon = if (completed) AppIcons.Check else if (failed) AppIcons.Warning else AppIcons.Magnet,
+        tint = when {
+          completed -> pal.ok
+          failed -> pal.danger
+          else -> pal.accent
+        },
+        background = when {
+          completed -> pal.okSoft
+          failed -> pal.dangerSoft
+          else -> pal.bgSelected
+        },
+        size = 38.dp,
+        iconSize = 19.dp,
+      )
+      Spacer(Modifier.width(12.dp))
       Column(modifier = Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(
-            (if (row.focused) "▶ " else "") + row.name,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = pal.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          StatusChip(row.state)
-        }
-        Spacer(Modifier.height(4.dp))
-        // 大号百分比 / 次级行
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          if (percentText.isNotEmpty()) {
+        Text(
+          text = row.name.ifBlank { "正在解析磁力资源…" },
+          style = MaterialTheme.typography.titleMedium,
+          color = pal.text,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(3.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          LiveStatusChip(state = row.state)
+          if (row.rateText.isNotEmpty() && downloading) {
             Text(
-              percentText,
-              style = MaterialTheme.typography.titleLarge,
-              color = pal.text,
+              text = row.rateText,
+              style = MaterialTheme.typography.labelMedium,
+              color = pal.accent,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
             )
-            Spacer(Modifier.width(8.dp))
+          } else if (row.priority > 0) {
+            Text(
+              text = "优先级 P${row.priority}",
+              style = MaterialTheme.typography.labelMedium,
+              color = pal.textDim,
+            )
           }
-          Text(
-            "总大小 ${row.totalSizeText} · 已下载 ${row.downloadedText}" +
-              (if (row.rateText.isNotEmpty()) " · ${row.rateText}" else ""),
-            style = MaterialTheme.typography.bodySmall,
-            color = pal.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
         }
       }
-      // 主操作：预览视频 = tonal（每卡仅一个主色实心为「解析」，在输入区）
+      IconButton(
+        onClick = { menuOpen = true },
+        modifier = Modifier.size(36.dp),
+      ) {
+        Icon(
+          imageVector = AppIcons.MoreVert,
+          contentDescription = "更多操作",
+          tint = pal.textMuted,
+          modifier = Modifier.size(20.dp),
+        )
+      }
     }
+
+    Spacer(Modifier.height(14.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.Bottom,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      if (percentText.isNotEmpty()) {
+        Text(
+          text = percentText,
+          style = MaterialTheme.typography.titleLarge,
+          color = if (completed) pal.ok else pal.text,
+          fontWeight = FontWeight.Bold,
+        )
+      } else {
+        Text(
+          text = if (upper == STATE_META_FETCH) "等待节点响应…" else "仅解析清单",
+          style = MaterialTheme.typography.bodySmall,
+          color = pal.textMuted,
+        )
+      }
+      Text(
+        text = "${row.downloadedText} / ${row.totalSizeText}",
+        style = MaterialTheme.typography.bodySmall,
+        color = pal.textMuted,
+        maxLines = 1,
+      )
+    }
+
     if (percentText.isNotEmpty()) {
       Spacer(Modifier.height(8.dp))
-      ProgressBar(fraction = row.progressPercent / 100f)
-      Spacer(Modifier.height(8.dp))
+      FluidProgressBar(
+        fraction = row.progressPercent / 100f,
+        completed = completed,
+        failed = failed,
+      )
     }
-    // 完成提示 / 错误条
-    if (completionNote.isNotEmpty()) {
-      Text(completionNote, style = MaterialTheme.typography.labelMedium, color = pal.textMuted)
-    }
-    if (row.error.isNotEmpty()) {
-      ErrorBanner(text = row.error)
-    }
-    if (row.note.isNotEmpty()) {
-      Text(row.note, style = MaterialTheme.typography.labelMedium, color = pal.ok)
-    }
-    // 优先级（完成态禁用 + 提示）
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text("优先级", style = MaterialTheme.typography.labelMedium, color = pal.textDim)
-      for (p in 0..3) {
-        TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onPriority(row.infoHash, p) },
-          enabled = TaskCardLogic.priorityEnabled(row.state) || p != row.priority,
+
+    AnimatedVisibility(visible = row.error.isNotEmpty()) {
+      Column {
+        Spacer(Modifier.height(10.dp))
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(shapes.shapeButton)
+            .background(pal.dangerSoft)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
+          Icon(AppIcons.Warning, contentDescription = null, tint = pal.danger, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(8.dp))
           Text(
-            "P$p",
+            text = row.error,
             style = MaterialTheme.typography.labelMedium,
-            color = if (p == row.priority) pal.accent else pal.textMuted,
-            fontWeight = if (p == row.priority) FontWeight.SemiBold else FontWeight.Normal,
+            color = pal.danger,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
-      if (TaskCardLogic.completionNote(row.state).isNotEmpty()) {
-        Text("完成不再影响速度", style = MaterialTheme.typography.labelMedium, color = pal.textDim)
-      }
     }
-    // 操作（失败态禁用 转正/暂停/继续，给重试）
-    Row(verticalAlignment = Alignment.CenterVertically) {
+
+    if (row.note.isNotEmpty()) {
+      Spacer(Modifier.height(6.dp))
+      Text(row.note, style = MaterialTheme.typography.labelMedium, color = pal.ok)
+    }
+
+    Spacer(Modifier.height(14.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       if (failed) {
-        TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onFocus(row.infoHash) }) {
-          Text("重试", style = MaterialTheme.typography.bodySmall, color = pal.accent, fontWeight = FontWeight.Medium)
+        ActionPill(
+          label = "重试解析",
+          icon = AppIcons.Refresh,
+          onClick = { onRetry(row.infoHash) },
+          primary = false,
+        )
+      } else if (!completed) {
+        if (downloading) {
+          ActionPill(
+            label = "暂停",
+            icon = AppIcons.Pause,
+            onClick = { onPause(row.infoHash) },
+            outlined = true,
+          )
+        } else if (row.isDownload) {
+          ActionPill(
+            label = "继续",
+            icon = AppIcons.Play,
+            onClick = { onResume(row.infoHash) },
+            outlined = true,
+          )
+        } else {
+          ActionPill(
+            label = "全部下载",
+            icon = AppIcons.Download,
+            onClick = { onPromote(row.infoHash) },
+            outlined = true,
+          )
         }
-      } else {
-        TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onPromote(row.infoHash) },
-          enabled = !TaskCardLogic.shouldDisableOps(row.state),
-        ) { Text(if (row.savePath.contains("/downloads/")) "已转正" else "转正", style = MaterialTheme.typography.bodySmall, color = pal.accent) }
-        TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onPause(row.infoHash) },
-          enabled = !TaskCardLogic.shouldDisableOps(row.state),
-        ) { Text("暂停", style = MaterialTheme.typography.bodySmall, color = pal.accent) }
-        TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onResume(row.infoHash) },
-          enabled = !TaskCardLogic.shouldDisableOps(row.state),
-        ) { Text("继续", style = MaterialTheme.typography.bodySmall, color = pal.accent) }
       }
-      TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onRemove(row.infoHash) }) {
-        Text("移除", style = MaterialTheme.typography.bodySmall, color = pal.danger)
-      }
-      TextButton(
-          modifier = Modifier.heightIn(min = 48.dp),
-          onClick = { onToggleDetail(row.infoHash) }) {
-        Text(if (detailOpen) "收起详情" else "详情", style = MaterialTheme.typography.bodySmall, color = pal.accent)
-      }
+      Spacer(Modifier.weight(1f))
+      ActionPill(
+        label = "查看文件",
+        icon = AppIcons.ChevronRight,
+        onClick = { onFocus(row.infoHash) },
+        primary = false,
+      )
     }
-    // 详情折叠（工程信息收这里，默认收起）
-    if (detailOpen) {
-      Column(modifier = Modifier.fillMaxWidth().background(pal.altRow, shapes.shapeCard).padding(12.dp)) {
-        Text("已下载：${row.downloadedText} · 状态 ${row.state} · 保存到 ${row.savePath}", style = MaterialTheme.typography.labelMedium, color = pal.textDim)
-        if (row.files.isNotEmpty()) {
-          Spacer(Modifier.height(4.dp))
-          row.files.forEach { f ->
-            Text("${f.name} · ${f.sizeText}" + (if (f.isVideo) " · 视频" else ""), style = MaterialTheme.typography.labelMedium, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+  }
+
+  if (menuOpen) {
+    ModalBottomSheet(
+      onDismissRequest = { menuOpen = false },
+      containerColor = pal.panel,
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 28.dp),
+      ) {
+        Text(
+          text = row.name.ifBlank { "任务操作" },
+          style = MaterialTheme.typography.titleMedium,
+          color = pal.text,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "${statusLabelZh(row.state)} · ${row.downloadedText} / ${row.totalSizeText}",
+          style = MaterialTheme.typography.labelMedium,
+          color = pal.textMuted,
+        )
+        Spacer(Modifier.height(16.dp))
+
+        val prioEnabled = TaskCardLogic.priorityEnabled(row.state)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text("下载优先级", style = MaterialTheme.typography.bodySmall, color = pal.textMuted, fontWeight = FontWeight.Medium)
+          val note = TaskCardLogic.completionNote(row.state)
+          if (note.isNotEmpty()) {
+            Text(note, style = MaterialTheme.typography.labelMedium, color = pal.textDim)
           }
         }
+        Spacer(Modifier.height(8.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val labels = listOf("P0 标准", "P1 较高", "P2 优先", "P3 最高")
+          for (p in 0..3) {
+            val active = p == row.priority
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 42.dp)
+                .clip(shapes.shapeButton)
+                .background(if (active) pal.bgSelected else pal.altRow)
+                .border(1.dp, if (active) pal.accent else pal.border, shapes.shapeButton)
+                .clickable(enabled = prioEnabled) {
+                  onPriority(row.infoHash, p)
+                  menuOpen = false
+                }
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = labels[p],
+                style = MaterialTheme.typography.labelMedium,
+                color = when {
+                  !prioEnabled -> pal.textDim
+                  active -> pal.accent
+                  else -> pal.text
+                },
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = pal.border)
+        Spacer(Modifier.height(8.dp))
+
+        if (failed) {
+          SheetMenuRow(
+            icon = AppIcons.Refresh,
+            title = "重试解析",
+            subtitle = "清理失败状态并重新连接节点解析",
+            tint = pal.accent,
+            onClick = {
+              menuOpen = false
+              onRetry(row.infoHash)
+            },
+          )
+        } else if (!completed) {
+          if (!row.isDownload) {
+            SheetMenuRow(
+              icon = AppIcons.Download,
+              title = "转为完整下载任务",
+              subtitle = "移动至下载目录并完整保存全部文件",
+              tint = pal.accent,
+              onClick = {
+                menuOpen = false
+                onPromote(row.infoHash)
+              },
+            )
+          } else if (downloading) {
+            SheetMenuRow(
+              icon = AppIcons.Pause,
+              title = "暂停任务",
+              subtitle = "停止网络传输并保留已下载进度",
+              tint = pal.text,
+              onClick = {
+                menuOpen = false
+                onPause(row.infoHash)
+              },
+            )
+          } else {
+            SheetMenuRow(
+              icon = AppIcons.Play,
+              title = "继续下载",
+              subtitle = "恢复连接节点继续传输",
+              tint = pal.text,
+              onClick = {
+                menuOpen = false
+                onResume(row.infoHash)
+              },
+            )
+          }
+        }
+        SheetMenuRow(
+          icon = AppIcons.Delete,
+          title = "移除任务",
+          subtitle = "可选择保留本地文件或连同数据一起删除",
+          tint = pal.danger,
+          onClick = {
+            menuOpen = false
+            onRemove(row.infoHash)
+          },
+        )
       }
     }
   }
 }
 
-/** 状态徽章（用 okSoft / dangerSoft / altRow 底）。 */
 @Composable
-private fun StatusChip(state: String) {
+private fun SheetMenuRow(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
+  subtitle: String,
+  tint: androidx.compose.ui.graphics.Color,
+  onClick: () -> Unit,
+) {
   val pal = LocalPal.current
   val shapes = LocalShapes.current
-  val (bg, fg) =
-    when (state.uppercase()) {
-      "DOWNLOADING", "已下载" -> pal.altRow to pal.textMuted
-      "COMPLETED" -> pal.okSoft to pal.ok
-      "FAILED" -> pal.dangerSoft to pal.danger
-      else -> pal.altRow to pal.textMuted
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(shapes.shapeButton)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 8.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    Spacer(Modifier.width(14.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge, color = tint, fontWeight = FontWeight.Medium)
+      Text(subtitle, style = MaterialTheme.typography.labelMedium, color = pal.textMuted)
     }
-  Column(modifier = Modifier.clip(shapes.shapeChip).background(bg).padding(horizontal = 12.dp, vertical = 4.dp)) {
-    Text(state, style = MaterialTheme.typography.labelMedium, color = fg, fontWeight = FontWeight.Medium, maxLines = 1)
-  }
-}
-
-/** 错误横幅（浅红底 + 圆角 12sp）。 */
-@Composable
-private fun ErrorBanner(text: String) {
-  val pal = LocalPal.current
-  val shapes = LocalShapes.current
-  Column(
-    modifier = Modifier.fillMaxWidth().clip(shapes.shapeButton).background(pal.dangerSoft).padding(horizontal = 8.dp, vertical = 8.dp)
-  ) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = pal.danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
-  }
-}
-
-/** 细进度条（共享给 TaskCard / PreviewPane）。 */
-@Composable
-private fun ProgressBar(fraction: Float) {
-  val pal = LocalPal.current
-  val shapes = LocalShapes.current
-  Column(
-    modifier =
-      Modifier.fillMaxWidth().height(8.dp).clip(shapes.shapeChip).background(pal.border)
-  ) {
-    Column(
-      modifier = Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(pal.accent)
-    ) {}
   }
 }

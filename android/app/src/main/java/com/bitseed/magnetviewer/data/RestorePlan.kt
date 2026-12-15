@@ -121,8 +121,8 @@ fun planRestore(
   val source = task.source.trim()
   val src: RestoreSource
   when {
-    source.startsWith("magnet:") -> src = RestoreSource.MAGNET
-    source.endsWith(".torrent") && torrentFileExists(source) -> src = RestoreSource.TORRENT_FILE
+    source.startsWith("magnet:", ignoreCase = true) -> src = RestoreSource.MAGNET
+    source.endsWith(".torrent", ignoreCase = true) && torrentFileExists(source) -> src = RestoreSource.TORRENT_FILE
     else -> src = RestoreSource.UNAVAILABLE
   }
   if (src == RestoreSource.UNAVAILABLE) {
