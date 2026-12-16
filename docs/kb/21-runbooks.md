@@ -11,7 +11,7 @@
 
 # 生效条件
 
-- Windows x64，命令默认在仓库根目录 `C:\Users\Administrator\Desktop\magnet-viewer` 执行。
+- Windows x64，命令默认在仓库根目录 `<工作目录>\magnet-viewer` 执行。
 - Python 统一 `.venv/Scripts/python.exe`（3.13，本机 3.13.14）；直连 `python` 落到系统解释器 → 缺 libtorrent/PySide6，报错形似「模块不存在」。
 - 安卓侧需 `JAVA_HOME=%LOCALAPPDATA%\Android\jdk-21\jdk-21.0.12.1+1`、`ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk`、`%LOCALAPPDATA%\Android\tools\gradle-9.1.0\bin\gradle.bat`。
 - 发版需 `android/magnetviewer-release.jks` + `android/app/keystore.properties`（gitignored，不入库）且 tag 已推。

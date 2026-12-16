@@ -46,7 +46,7 @@
 # 验证方式
 ```bash
 # 1) UI 越层检查（应为空）
-grep -rnE "^(from|import) core\." ui/ | grep -vE "core\.(models|config|fetcher|logutil)" 
+grep -rnE "^(from|import) core\." ui/ | grep -vE "core\.(models|config|fetcher|logutil)"
 # 2) 契约自检（含 4 个 Protocol 的结构满足性 + 签名指纹）
 .venv/Scripts/python.exe tests/contract_check.py     # 期望 208 项通过
 # 3) 循环导入体检
