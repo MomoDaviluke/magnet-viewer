@@ -42,9 +42,18 @@ internal fun ceilDiv(a: Long, b: Long): Long = if (b <= 0) 0L else (a + b - 1) /
  * 播放窗口块数：按**字节预算**换算，再夹到 `[4, LOOKAHEAD_PIECES]`；
  * 非法块长（<= 0）兜底返回上限常量，不除零。
  */
-fun windowPieces(pieceLength: Int): Int {
+fun windowPieces(pieceLength: Int): Int = windowPiecesForBudget(pieceLength, LOOKAHEAD_BYTES)
+
+fun adaptiveLookaheadBytes(playing: Boolean, downloadRateKbps: Int): Long =
+  LOOKAHEAD_BYTES * when {
+    !playing -> 1
+    downloadRateKbps >= 2048 -> 3
+    else -> 2
+  }
+
+fun windowPiecesForBudget(pieceLength: Int, budgetBytes: Long): Int {
   if (pieceLength <= 0) return LOOKAHEAD_PIECES
-  val byBytes = ceilDiv(LOOKAHEAD_BYTES, pieceLength.toLong())
+  val byBytes = 1L + (budgetBytes.coerceAtLeast(1) - 1) / pieceLength
   return maxOf(4, minOf(LOOKAHEAD_PIECES.toLong(), byBytes).toInt())
 }
 

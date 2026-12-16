@@ -56,6 +56,8 @@ const val CACHE_LIMIT_MB_DEFAULT: Int = 2048
 
 /** 键名（**与桌面 QSettings 键同名**：`core/config.py: DEFAULTS`）。 */
 object SettingsKeys {
+  const val TRANSPORT = "transport_mode"
+  const val ANTI_LEECH = "anti_leech"
   const val PROXY_TYPE = "proxy_type"
   const val PROXY_HOST = "proxy_host"
   const val PROXY_PORT = "proxy_port"
@@ -187,11 +189,14 @@ data class AppSettings(
    * 直接追加缺失条目（只做加法，不必重新添加任务）。
    */
   val extraTrackers: Boolean = true,
+  val transportMode: String = "auto",
+  val antiLeech: Boolean = true,
 ) {
 
   /** 值域归一（可反复调用，幂等）。 */
   fun sanitized(): AppSettings =
     copy(
+      transportMode = if (transportMode == "tcp_only") "tcp_only" else "auto",
       proxyType = normalizeProxyType(proxyType),
       proxyHost = proxyHost.trim(),
       proxyPort = sanitizeProxyPort(proxyPort),
@@ -216,6 +221,8 @@ data class AppSettings(
       pass = proxyPass,
       peer = proxyPeer,
     )
+
+  fun canRefreshTrackers(): Boolean = extraTrackers && proxyType == PROXY_TYPE_NONE
 
   /** 「是否真的启用代理」：类型在值域内且主机非空（与引擎的直连回落判据一致）。 */
   fun proxyEnabled(): Boolean =
@@ -244,6 +251,8 @@ data class AppSettings(
         uiTheme = normalizeThemeMode(p[stringPreferencesKey(SettingsKeys.UI_THEME)] ?: d.uiTheme),
         loggingEnabled = p[booleanPreferencesKey(SettingsKeys.LOGGING_ENABLED)] ?: d.loggingEnabled,
         portMapping = p[booleanPreferencesKey(SettingsKeys.PORT_MAPPING)] ?: d.portMapping,
+        transportMode = p[stringPreferencesKey(SettingsKeys.TRANSPORT)]?.takeIf { it == "tcp_only" } ?: "auto",
+        antiLeech = p[booleanPreferencesKey(SettingsKeys.ANTI_LEECH)] ?: true,
         extraTrackers = p[booleanPreferencesKey(SettingsKeys.EXTRA_TRACKERS)] ?: d.extraTrackers,
       )
     }
@@ -266,6 +275,8 @@ fun writeSettings(p: MutablePreferences, s: AppSettings): MutablePreferences {
   p[stringPreferencesKey(SettingsKeys.UI_THEME)] = v.uiTheme
   p[booleanPreferencesKey(SettingsKeys.LOGGING_ENABLED)] = v.loggingEnabled
   p[booleanPreferencesKey(SettingsKeys.PORT_MAPPING)] = v.portMapping
+  p[stringPreferencesKey(SettingsKeys.TRANSPORT)] = v.transportMode
+  p[booleanPreferencesKey(SettingsKeys.ANTI_LEECH)] = v.antiLeech
   p[booleanPreferencesKey(SettingsKeys.EXTRA_TRACKERS)] = v.extraTrackers
   return p
 }

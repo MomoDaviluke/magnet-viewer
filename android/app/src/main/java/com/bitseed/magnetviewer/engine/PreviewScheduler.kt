@@ -12,6 +12,8 @@ import com.bitseed.magnetviewer.core.sched.rangePlan
 import com.bitseed.magnetviewer.core.sched.tailEntryPieces
 import com.bitseed.magnetviewer.core.sched.tailPieceWindow
 import com.bitseed.magnetviewer.core.sched.tailPlan
+import com.bitseed.magnetviewer.core.sched.adaptiveLookaheadBytes
+import com.bitseed.magnetviewer.core.sched.windowPiecesForBudget
 import com.bitseed.magnetviewer.core.sched.windowPieces
 import org.libtorrent4j.Priority
 import kotlin.concurrent.withLock
@@ -81,6 +83,24 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
 
   @Volatile
   private var headN: Int = 0
+  private var recoveringSeek = false
+
+  fun setPlaybackStarted(started: Boolean, rateKbps: Int = 0) {
+    if (!lock.tryLock()) return
+    try {
+      val f = file ?: return
+      if (recoveringSeek && started) {
+        // 新位置先连续缓冲两块，避免播放状态轮询立即取消紧凑窗口。
+        if (firstMissingFrom(playFrom, f) < minOf(playFrom + 2, f.endPiece)) return
+        recoveringSeek = false
+      }
+      val n = windowPiecesForBudget(pieceLength, adaptiveLookaheadBytes(started, rateKbps))
+      if (n > headN) scheduledTo = playFrom - 1
+      headN = n
+    } finally {
+      lock.unlock()
+    }
+  }
 
   @Volatile
   private var tailPieces: List<Int> = emptyList()
@@ -177,6 +197,7 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
       paused = false
       released = false
       scheduledTo = target.startPiece - 1
+      recoveringSeek = false
       playFrom = target.startPiece
       headN = windowPieces(pl)
       tailPieces = tailPieceWindow(target, pl)
@@ -287,6 +308,7 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
       paused = false
       released = false
       scheduledTo = f.startPiece - 1
+      recoveringSeek = false
       playFrom = f.startPiece
       headN = windowPieces(pieceLength)
       tailPieces = tailPieceWindow(f, pieceLength)
@@ -418,6 +440,7 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
       if (pieceLength <= 0) return
       val piece = (f.startPiece + (byteOffset / pieceLength).toInt()).coerceIn(f.startPiece, f.endPiece)
       safe("seek.clear") { h.clearPieceDeadlines() }
+      recoveringSeek = true
       playFrom = piece
       scheduledTo = piece - 1
       headN = windowPieces(pieceLength)

@@ -104,6 +104,29 @@ class PreviewControlTest {
     }
   }
 
+  @Test fun playbackExpandsAndSeekWaitsForTwoPieces() {
+    val pl = 4 shl 20
+    val have = mutableSetOf<Int>()
+    val h = FakeHandleOps(pieceLength = pl, have = have)
+    val scheduler = PreviewScheduler()
+    scheduler.begin(h, file().copy(size = 100L * pl, endPiece = 99))
+    fun requested(i: Int) = h.calls.any { it.startsWith("setPieceDeadline($i,") }
+    assertFalse(requested(4))
+    scheduler.setPlaybackStarted(true, 2048)
+    scheduler.tick()
+    assertTrue(requested(11))
+    h.calls.clear()
+    scheduler.seekToByte(30L * pl)
+    scheduler.setPlaybackStarted(true, 2048)
+    scheduler.tick()
+    assertTrue(requested(33))
+    assertFalse(requested(34))
+    have.addAll(listOf(30, 31))
+    scheduler.setPlaybackStarted(true, 2048)
+    scheduler.tick()
+    assertTrue(requested(43))
+  }
+
   private fun file() = TorrentFile(index = 0, path = "fixture/fixture.mp4", size = 80832L, offset = 0L, startPiece = 0, endPiece = 4)
 
   // ------------------------------------------------------------ hold 档：清 → 优先级 0 → 撤 auto_managed → pause

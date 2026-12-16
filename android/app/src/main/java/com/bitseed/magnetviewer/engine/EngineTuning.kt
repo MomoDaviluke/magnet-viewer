@@ -154,11 +154,19 @@ object EngineTuning {
     "send_buffer_watermark_factor" to SEND_BUFFER_WATERMARK_FACTOR,
     "send_buffer_low_watermark" to SEND_BUFFER_LOW_WATERMARK,
     // 第四批（公网/国内宽带吞吐专项）
+    "utp_target_delay" to 250,
+    "utp_gain_factor" to 3000,
+    "utp_connect_timeout" to 3000,
+    "inactivity_timeout" to 30,
+    "handshake_timeout" to 8,
     "mixed_mode_algorithm" to MIXED_MODE_ALGORITHM,
   )
 
   /** `settings_pack.bool_types` 成员名 → 取值。 */
   val bools: Map<String, Boolean> = linkedMapOf(
+    "strict_end_game_mode" to true,
+    "rate_limit_ip_overhead" to false,
+    "apply_ip_filter_to_trackers" to false,
     "validate_https_trackers" to false,
     "prefer_rc4" to true,
     "listen_system_port_fallback" to true,

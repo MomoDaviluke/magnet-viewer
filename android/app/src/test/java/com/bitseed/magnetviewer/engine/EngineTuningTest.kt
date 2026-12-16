@@ -108,6 +108,11 @@ class EngineTuningTest {
         "send_buffer_watermark",
         "send_buffer_watermark_factor",
         "send_buffer_low_watermark",
+        "utp_target_delay",
+        "utp_gain_factor",
+        "utp_connect_timeout",
+        "inactivity_timeout",
+        "handshake_timeout",
         "mixed_mode_algorithm",
       ),
       EngineTuning.ints.keys,
@@ -115,6 +120,9 @@ class EngineTuningTest {
     assertEquals(
       "键名必须与 BtEngine.boolTypeOf 的映射一一对应",
       setOf(
+        "strict_end_game_mode",
+        "rate_limit_ip_overhead",
+        "apply_ip_filter_to_trackers",
         "validate_https_trackers",
         "prefer_rc4",
         "listen_system_port_fallback",

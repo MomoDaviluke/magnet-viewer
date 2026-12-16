@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.bitseed.magnetviewer.IncomingLink
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bitseed.magnetviewer.data.TrackerSubscriptionStore
 import com.bitseed.magnetviewer.core.model.ParseResult
 import com.bitseed.magnetviewer.core.model.TorrentFile
 import com.bitseed.magnetviewer.core.model.humanSize
@@ -813,6 +814,9 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
           s.settings.collect { v ->
             _state.update { it.copy(settings = v) }
             if (v.proxyType != PROXY_TYPE_NONE && v.proxyHost.isBlank()) {
+              allowSubscription = false
+              refreshJob?.cancel()
+              withContext(Dispatchers.IO) { subscriptions?.cancel() }
               settingsReady = false
               _state.update { it.copy(errorText = "请先填写代理服务器地址或关闭代理") }
               return@collect
@@ -833,13 +837,34 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
       }
   }
 
+  @Volatile private var allowSubscription = false
+  private var subscriptions: TrackerSubscriptionStore? = null
+  private var refreshJob: kotlinx.coroutines.Job? = null
+
+  fun refreshTrackers() {
+    if (!allowSubscription || refreshJob?.isActive == true) return
+    val cache = subscriptions ?: return
+    refreshJob = viewModelScope.launch(Dispatchers.IO) {
+      val result = runCatching { cache.refresh({ isActive && allowSubscription }) }
+        .onFailure { log("Tracker 更新失败：" + it.message) }.getOrNull()
+      if (!isActive || !allowSubscription) return@launch
+      if (result != null) engine.setSubscription(result)
+      _state.update { it.copy(networkNote = engine.networkDiagnostics(),
+        settingsNote = if (result == null) "更新失败，保留原订阅" else "公共 Tracker 已更新") }
+    }
+  }
+
   private suspend fun applySettings(s: AppSettings) {
     val v = s.sanitized()
+    allowSubscription = v.canRefreshTrackers()
+    if (!allowSubscription) refreshJob?.cancel()
     AppLog.syncFromSettings(v)
     // 先切换会话策略，再做可能超时的网络探活。
     val decision =
       withContext(Dispatchers.IO) {
-        engine.applyProxy(v.toProxyConfig())
+        if (!allowSubscription) subscriptions?.cancel()
+        engine.applyProxy(v.toProxyConfig(), v.transportMode)
+        engine.applyAntiLeech(v.antiLeech)
         runCatching { decideEffectiveProxy(v.toProxyConfig()) }.getOrElse { e ->
           log("代理探活异常：保留代理（" + (e.message ?: e.javaClass.simpleName) + "）")
           ProxyDecision(
@@ -849,17 +874,28 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
           )
         }
       }
+    val cached = withContext(Dispatchers.IO) {
+      runCatching {
+        val cache = subscriptions ?: TrackerSubscriptionStore(MagnetStorage.cacheRoot(appContext)).also { subscriptions = it }
+        cache.load()
+      }.getOrElse {
+        log("Tracker 缓存不可用：" + it.message)
+        com.bitseed.magnetviewer.data.Subscription()
+      }
+    }
     if (decision.note != null) log("代理状态：${decision.note}")
     withContext(Dispatchers.IO) {
       runCatching { engine.applyRateLimit(v.downloadRateLimit) }
       runCatching { engine.applyMetadataTimeout(v.metadataTimeout) }
       runCatching { engine.setPreviewCacheMode(v.previewCacheMode) }
       runCatching { engine.applyPortMapping(v.portMapping) }
-      runCatching { engine.applyExtraTrackers(v.extraTrackers) }
+      engine.setSubscription(cached, v.extraTrackers)
     }
+    if (!cached.fresh(System.currentTimeMillis())) refreshTrackers()
     _state.update {
       it.copy(
         cacheMode = engine.previewCacheMode(),
+        networkNote = engine.networkDiagnostics(),
         proxyNote = decision.note,
         statusText = if (decision.note != null) decision.note else it.statusText,
       )
@@ -1025,6 +1061,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   }
 
   private fun startServiceForTask() {
+    if (!engine.subscriptionFresh()) refreshTrackers()
     synchronized(serviceGate) {
       serviceGeneration++
       DownloadService.start(appContext)

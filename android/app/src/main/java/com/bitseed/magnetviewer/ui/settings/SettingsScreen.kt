@@ -80,6 +80,7 @@ fun SettingsScreen(
   cacheUsageText: String = "",
   cacheNote: String = "",
   diagnosticsText: String = "",
+  onRefreshTrackers: () -> Unit = {},
   showBackButton: Boolean = true,
   onClearCache: () -> Unit = {},
   onSave: (AppSettings) -> Unit,
@@ -93,7 +94,7 @@ fun SettingsScreen(
   var rateText by remember(initial) { mutableStateOf(initial.downloadRateLimit.toString()) }
   var timeoutText by remember(initial) { mutableStateOf(initial.metadataTimeout.toString()) }
   var cacheText by remember(initial) { mutableStateOf(initial.cacheLimitMb.toString()) }
-  var showDiag by remember { mutableStateOf(false) }
+  var showDiag by remember { mutableStateOf(true) }
 
   val portVal = portText.trim().toIntOrNull()
   val rateVal = rateText.trim().toIntOrNull()
@@ -178,10 +179,24 @@ fun SettingsScreen(
         ) { draft = draft.copy(portMapping = it) }
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = pal.border)
         SwitchRow(
-          label = "启用 HTTP/HTTPS 公共加速 Tracker",
+          label = "启用公共加速 Tracker 与动态订阅",
           hint = "会向公共服务器通告任务哈希，追求隐私时可关闭或配合代理",
           checked = draft.extraTrackers,
         ) { draft = draft.copy(extraTrackers = it) }
+        androidx.compose.material3.TextButton(
+          onClick = onRefreshTrackers,
+          enabled = initial.canRefreshTrackers() && draft.canRefreshTrackers(),
+        ) { Text("立即更新公共 Tracker") }
+        Text("传输协议模式")
+        ChoiceRow(
+          options = listOf("auto" to "TCP 优先 + 抗抖动 uTP", "tcp_only" to "纯 TCP 加速"),
+          selected = draft.transportMode,
+          onSelect = { draft = draft.copy(transportMode = it) },
+        )
+        Text("运营商限制 UDP 时可试用纯 TCP。代理模式下暂停订阅更新。", style = MaterialTheme.typography.bodySmall)
+        SwitchRow("反吸血屏蔽（推荐国内开启）", "屏蔽命中标识且下行不足 4 KB/s 的节点", draft.antiLeech) {
+          draft = draft.copy(antiLeech = it)
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Field(

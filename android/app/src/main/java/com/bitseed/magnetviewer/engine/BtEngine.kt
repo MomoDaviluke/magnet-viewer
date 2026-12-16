@@ -11,7 +11,12 @@ import com.bitseed.magnetviewer.core.model.findMatchingSubtitles
 import com.bitseed.magnetviewer.core.model.safeRelPath
 import com.bitseed.magnetviewer.core.normalizePreviewCacheMode
 import com.bitseed.magnetviewer.core.states.METADATA_TIMEOUT_SECONDS
-import com.bitseed.magnetviewer.core.states.mergeTrackers
+import com.bitseed.magnetviewer.data.Subscription
+import com.bitseed.magnetviewer.data.subscribedTrackers
+import org.libtorrent4j.swig.address
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.ip_filter
+import org.libtorrent4j.swig.peer_info
 import com.bitseed.magnetviewer.core.states.trackersFor
 import com.bitseed.magnetviewer.core.states.STATE_COMPLETED
 import com.bitseed.magnetviewer.data.AppLog
@@ -287,9 +292,80 @@ class BtEngine(private val listener: Listener) : EngineControl {
   private var warmed = false
   private var closing = false
 
+  @Volatile private var subscription = Subscription()
+  @Volatile private var transportMode = "auto"
+  @Volatile private var breakdown = "等待采样"
+  @Volatile private var blocked = 0
+  @Volatile private var antiLeech = true
+  private val filter = AntiLeechFilter()
+  private var filterDirty = false
+  private var lastSample: Long? = null
+
+  internal fun subscriptionFresh() = subscription.fresh(System.currentTimeMillis())
+
+  private fun merged(existing: Collection<String>?, enabled: Boolean) =
+    subscribedTrackers(existing, enabled, subscription.urls)
+
+  @Synchronized
+  internal fun setSubscription(value: Subscription, enabled: Boolean = lastExtraTrackers) {
+    if (value.updated >= subscription.updated) subscription = value
+    applyExtraTrackers(enabled)
+  }
+
+  @Synchronized
+  fun applyAntiLeech(enabled: Boolean) {
+    antiLeech = enabled
+    if (!enabled) {
+      filter.clear()
+      filterDirty = true
+      if (isRunning()) installFilter()
+    }
+  }
+
+  private fun installFilter() {
+    runCatching {
+      val rules = ip_filter()
+      var count = 0
+      for (ip in filter.ips) {
+        val ec = error_code()
+        val addr = address.from_string(ip, ec)
+        if (ec.value() != 0) continue
+        rules.add_rule(addr, addr, 1L)
+        count++
+      }
+      manager.swig().set_ip_filter(rules)
+      blocked = count
+      filterDirty = false
+    }.onFailure { log("应用 IP 过滤失败：" + it.message) }
+  }
+
+  private fun samplePeers(now: Long) {
+    if (lastSample?.let { now - it < 10_000_000_000L } == true) return
+    lastSample = now
+    val handles = synchronized(taskLock) {
+      taskMap.values.filter { it.state == STATE_DOWNLOADING || (it.handle === currentHandle && previewFile != null) }.mapNotNull { it.handle }
+    }
+    val mask = peer_info.utp_socket.to_int()
+    val samples = handles.flatMap { h ->
+      runCatching {
+        h.peerInfo().map { PeerSample(peerAddress(it.ip()), it.client(), it.downSpeed(), it.flags() and mask != 0) }
+      }.getOrDefault(emptyList())
+    }
+    breakdown = peerSummary(samples)
+    if (antiLeech && filter.update(samples)) filterDirty = true
+    if (filterDirty) installFilter()
+  }
+
   fun networkDiagnostics(): String {
+    val protocol = if (transportMode == "tcp_only") "纯TCP" else "TCP+uTP"
+    val cache = subscription
+    val time = if (cache.updated > 0) java.text.DateFormat.getDateTimeInstance(
+      java.text.DateFormat.SHORT, java.text.DateFormat.SHORT
+    ).format(java.util.Date(cache.updated)) else "未更新"
+    val count = cache.urls.size
+    val bans = if (antiLeech) "$blocked 个 IP" else "已关闭"
     val dht = if (sessionProxy(lastProxy).forceProxy) "代理关闭发现" else dhtCount.toString()
-    return "监听 IPv4 ${ipv4.takeIf { it > 0 } ?: "-"} / IPv6 ${ipv6.takeIf { it > 0 } ?: "-"} · DHT $dht · Tracker 成功 $replies 失败 $errors $trackerError · Peer $peers"
+    return "监听 IPv4 ${ipv4.takeIf { it > 0 } ?: "-"} / IPv6 ${ipv6.takeIf { it > 0 } ?: "-"} · DHT $dht · Tracker 成功 $replies 失败 $errors $trackerError · Peer $peers\n协议 $protocol · 订阅 Tracker $count 条（$time）\nPeer 细分 $breakdown · 反吸血 $bans"
   }
 
   // 在 IO 轮询线程执行，不在 JNI 告警回调中重入会话或写文件。
@@ -298,6 +374,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
     if (closing || !started || !isRunning()) return
     val now = System.nanoTime()
     try {
+      runCatching { samplePeers(now) }.onFailure { log("Peer 采样失败：" + it.message) }
       if (!fallback && ipv4 == 0 && failedAt != 0L && now - failedAt > 1_500_000_000L) {
         fallback = true
         manager.applySettings(SettingsPack().apply { listenInterfaces("0.0.0.0:0") })
@@ -444,7 +521,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   /**
    * 兜底 tracker 开关（诊断 D-2026-09-18）：**加种时**决定合并 7 条还是 14 条
-   * （见 [mergeTrackers]），运行中经 [applyExtraTrackers] 追加到现有句柄。
+   * （见 [merged]），运行中经 [applyExtraTrackers] 追加到现有句柄。
    * 默认 true：与桌面及 SettingsStore 同步提升，国内宽带/移动网络下默认启用 HTTP/HTTPS 通道。
    */
   @Volatile private var lastExtraTrackers: Boolean = true
@@ -593,6 +670,11 @@ class BtEngine(private val listener: Listener) : EngineControl {
         org.libtorrent4j.swig.settings_pack.int_types.send_buffer_watermark_factor
       "send_buffer_low_watermark" -> org.libtorrent4j.swig.settings_pack.int_types.send_buffer_low_watermark
       // 第四批（公网/国内宽带吞吐专项）
+      "utp_target_delay" -> org.libtorrent4j.swig.settings_pack.int_types.utp_target_delay
+      "utp_gain_factor" -> org.libtorrent4j.swig.settings_pack.int_types.utp_gain_factor
+      "utp_connect_timeout" -> org.libtorrent4j.swig.settings_pack.int_types.utp_connect_timeout
+      "inactivity_timeout" -> org.libtorrent4j.swig.settings_pack.int_types.inactivity_timeout
+      "handshake_timeout" -> org.libtorrent4j.swig.settings_pack.int_types.handshake_timeout
       "mixed_mode_algorithm" -> org.libtorrent4j.swig.settings_pack.int_types.mixed_mode_algorithm
       else -> null
     }
@@ -600,6 +682,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /** 键名 → swig `settings_pack.bool_types`（未知名返回 null，由调用方记日志）。 */
   private fun boolTypeOf(name: String): org.libtorrent4j.swig.settings_pack.bool_types? =
     when (name) {
+      "strict_end_game_mode" -> org.libtorrent4j.swig.settings_pack.bool_types.strict_end_game_mode
+      "rate_limit_ip_overhead" -> org.libtorrent4j.swig.settings_pack.bool_types.rate_limit_ip_overhead
+      "apply_ip_filter_to_trackers" -> org.libtorrent4j.swig.settings_pack.bool_types.apply_ip_filter_to_trackers
       "validate_https_trackers" -> org.libtorrent4j.swig.settings_pack.bool_types.validate_https_trackers
       "prefer_rc4" -> org.libtorrent4j.swig.settings_pack.bool_types.prefer_rc4
       "listen_system_port_fallback" -> org.libtorrent4j.swig.settings_pack.bool_types.listen_system_port_fallback
@@ -660,7 +745,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
     log("会话启动中（监听 $LISTEN_INTERFACES）…")
     return try {
       val settings = SettingsPack.defaultSettings()
-      applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping)
+      applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping, transportMode)
       settings.listenInterfaces(LISTEN_INTERFACES)
       // DHT bootstrap 多节点冗余（对齐桌面 PEER_DISCOVERY_SETTINGS，2026-10-13 补齐）：
       // libtorrent4j 默认只有 dht.libtorrent.org **一个**引导节点，受限网络里一旦不可达，
@@ -674,6 +759,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       applyTuning(settings) // 性能专项 P-2：吞吐参数（详见 EngineTuning）
       manager.addListener(alertListener)
       manager.start(SessionParams(settings))
+      if (filter.ips.isNotEmpty()) installFilter()
       started = true
       log("会话启动完成（监听 $LISTEN_INTERFACES，isRunning=" + isRunning() + "）")
       listener.onStatus("会话已启动（监听 $LISTEN_INTERFACES）")
@@ -684,7 +770,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       // 端口被占用等情况：回退随机端口再试一次（与桌面 session 回退同型）
       try {
         val settings = SettingsPack.defaultSettings()
-        applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping)
+        applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping, transportMode)
         fallback = true
         settings.listenInterfaces("0.0.0.0:0")
         settings.activeDownloads(8)
@@ -695,6 +781,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         applyTuning(settings) // 性能专项 P-2：随机端口回退分支同样要带吞吐参数
         manager.addListener(alertListener)
         manager.start(SessionParams(settings))
+        if (filter.ips.isNotEmpty()) installFilter()
         started = true
         log("会话启动完成（随机端口回退，isRunning=" + isRunning() + "）")
         listener.onStatus("会话已启动（随机端口回退）")
@@ -904,7 +991,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         val h = existing.handle
         if (h != null && isHandleUsable(h)) {
           try {
-            pushTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers), listOf(TorrentHandleOps(h)))
+            pushTrackers(merged(atp.getTrackers(), lastExtraTrackers), listOf(TorrentHandleOps(h)))
             metaFetching = true
             metaTimeoutFired = false
             metaFetchStartMs = existing.metaStartedMs
@@ -937,9 +1024,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
     return try {
       atp.setSavePath(dir.path)
       // 始终保留磁力链自带 tr=，并去重追加公共兜底 tracker（防老磁力链带失效 tr= 时零注入）
-      atp.setTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers))
+      atp.setTrackers(merged(atp.getTrackers(), lastExtraTrackers))
       // 只解析不下载：upload_mode + 「所有文件默认 dont_download」
-      atp.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
+      atp.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD).or_(TorrentFlags.APPLY_IP_FILTER))
       // 性能专项 P-1：元数据缓存命中 → 直接注入 torrent_info，整段 DHT 查找 +
       // ut_metadata 握手被跳过（文件树秒出，零网络往返）。注入失败会在下面
       // 摘掉缓存重试一次，因此**这里永远不会让加种从「能成功」变成「失败」**。
@@ -954,8 +1041,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
         log("元数据缓存注入未成功（${ec.getMessage()}）：摘掉缓存退回基线路径重试")
         val fallback = AddTorrentParams.parseMagnetUri(uri)
         fallback.setSavePath(dir.path)
-        fallback.setTrackers(mergeTrackers(fallback.getTrackers(), lastExtraTrackers))
-        fallback.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
+        fallback.setTrackers(merged(fallback.getTrackers(), lastExtraTrackers))
+        fallback.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD).or_(TorrentFlags.APPLY_IP_FILTER))
         ec = ErrorCode(org.libtorrent4j.swig.error_code())
         h = SessionHandle(manager.swig()).addTorrent(fallback, ec)
       }
@@ -1014,6 +1101,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    * 元数据已在文件中，直接解码 [TorrentInfo] 注入会话（`UPLOAD_MODE | DEFAULT_DONT_DOWNLOAD`），
    * 秒出文件清单、不下载本体，与磁力链复用同一任务注册表与缓存体系。
    */
+  @Synchronized
   fun addTorrentFile(torrentFile: File, cacheRoot: File): File? {
     if (!ensureStarted()) {
       log("加本地种子中止：会话不可用")
@@ -1067,8 +1155,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
       val atp = AddTorrentParams()
       atp.setSavePath(dir.path)
       alignParamsToTorrentInfo(atp, ti)
-      atp.setTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers))
-      atp.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
+      atp.setTrackers(merged(atp.getTrackers(), lastExtraTrackers))
+      atp.setFlags(TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD).or_(TorrentFlags.APPLY_IP_FILTER))
       val ec = ErrorCode(org.libtorrent4j.swig.error_code())
       val h = SessionHandle(manager.swig()).addTorrent(atp, ec)
       if (ec.isError || h == null || !h.isValid()) {
@@ -1729,7 +1817,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       val atp = resume ?: AddTorrentParams()
       atp.setTorrentInfo(ti)
       atp.setSavePath(dir.path)
-      atp.setTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers))
+      atp.setTrackers(merged(atp.getTrackers(), lastExtraTrackers))
       return RestoreParams(atp, metaInjected = false)
     }
     val magnet =
@@ -1743,9 +1831,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
     atp.setSavePath(dir.path)
     // 始终合并保留既有/磁力链 tr= 并追加公共兜底 tracker（不再因非空而漏网）
     val combinedExisting = ArrayList<String>()
-    atp.getTrackers()?.let { combinedExisting.addAll(it) }
     magnet.getTrackers()?.let { combinedExisting.addAll(it) }
-    atp.setTrackers(mergeTrackers(combinedExisting, lastExtraTrackers))
+    atp.getTrackers()?.let { combinedExisting.addAll(it) }
+    atp.setTrackers(merged(combinedExisting, lastExtraTrackers))
     if (resume != null) {
       val peers = magnet.peers()
       if (!peers.isNullOrEmpty()) atp.peers(peers)
@@ -1841,6 +1929,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         continue
       }
       var atp = built.atp
+      atp.setFlags(atp.getFlags().or_(TorrentFlags.APPLY_IP_FILTER))
       if (plan.pauseAfterAdd) {
         // 加种即暂停：不留「加完先下一会儿再暂停」的窗口
         atp.setFlags(atp.getFlags().or_(TorrentFlags.PAUSED))
@@ -1856,6 +1945,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
             log("恢复：元数据缓存注入未成功（${ec.getMessage()}）——摘掉缓存退回基线重试")
             val rebuilt = buildRestoreParams(plan, decoded, dir, cacheDir = null)
             if (rebuilt != null) {
+              rebuilt.atp.setFlags(rebuilt.atp.getFlags().or_(TorrentFlags.APPLY_IP_FILTER))
               if (plan.pauseAfterAdd) rebuilt.atp.setFlags(rebuilt.atp.getFlags().or_(TorrentFlags.PAUSED))
               val ec2 = ErrorCode(org.libtorrent4j.swig.error_code())
               val h2 = SessionHandle(manager.swig()).addTorrent(rebuilt.atp, ec2)
@@ -2898,6 +2988,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
     publishActivity()
   }
 
+  fun setPlaybackStarted(started: Boolean, rateKbps: Int = 0) =
+    scheduler.setPlaybackStarted(started, rateKbps)
+
   fun previewTick() {
     if (scheduler.active) scheduler.tick()
   }
@@ -2942,7 +3035,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
    * **一起**回落 false（只重置 proxy_type 会让 tracker 继续走旧代理——历史缺陷）。
    */
   @Synchronized
-  fun applyProxy(cfg: ProxyConfig) {
+  fun applyProxy(cfg: ProxyConfig, mode: String = "auto") {
+    transportMode = mode
     lastProxy = cfg
     val s = sessionProxy(cfg)
     log(
@@ -2959,7 +3053,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
   private fun applyProxyNow(cfg: ProxyConfig) {
     try {
       val sp = SettingsPack()
-      applyProxySettings(sp, sessionProxy(cfg), lastPortMapping)
+      applyProxySettings(sp, sessionProxy(cfg), lastPortMapping, transportMode)
       manager.applySettings(sp)
       val s = sessionProxy(cfg)
       val text =
@@ -3028,7 +3122,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    */
   fun applyExtraTrackers(enabled: Boolean) {
     lastExtraTrackers = enabled
-    val urls = trackersFor(enabled)
+    val urls = merged(null, enabled)
     log("应用兜底 tracker：enabled=$enabled 目标=${urls.size} 条 会话运行中=${isRunning()}")
     if (!isRunning() || !enabled) {
       listener.onStatus(

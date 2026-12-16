@@ -157,6 +157,14 @@ THROUGHPUT_SETTINGS: dict = {
     #     切 prefer_tcp 可防止高速下载中途断崖式降速。
     #   allow_multiple_connections_per_ip False→True：允许同出口 IP（运营商
     #     CGNAT / seedbox 集群）建立多条 peer 连接，扩大有效并发通道。
+    "utp_target_delay": 250,
+    "utp_gain_factor": 3000,
+    "utp_connect_timeout": 3000,
+    "inactivity_timeout": 30,
+    "handshake_timeout": 8,
+    "strict_end_game_mode": True,
+    "rate_limit_ip_overhead": False,
+    "apply_ip_filter_to_trackers": False,
     "mixed_mode_algorithm": 0,
     "allow_multiple_connections_per_ip": True,
 }

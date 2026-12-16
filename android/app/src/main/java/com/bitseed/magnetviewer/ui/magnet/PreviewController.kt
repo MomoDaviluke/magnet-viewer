@@ -199,6 +199,7 @@ internal class PreviewController(
             it.copy(previewNote = "索引块就绪，开始播放", streamUrl = current.urlFor(file.path),
               previewFailed = false, subtitles = subs, resumePoint = saved)
           }
+          withContext(Dispatchers.IO) { engine.setPlaybackStarted(true) }
         }
       }
   }
@@ -402,7 +403,10 @@ internal class PreviewController(
     val previewing = index >= 0
     val reading =
       withContext(Dispatchers.IO) {
-        if (previewing) engine.previewTick()
+        if (previewing) {
+          engine.setPlaybackStarted(before.streamUrl.isNotEmpty(), before.downloadRateKbps)
+          engine.previewTick()
+        }
         PollReading(
           status = engine.pollStatus(),
           percent = engine.bufferProgress(),

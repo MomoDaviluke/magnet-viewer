@@ -95,7 +95,7 @@ fun pushTrackers(desired: List<String>, targets: List<TrackerTarget>): TrackerPu
         emptyList()
       }
     touched++
-    for (u in missingTrackers(desired, existing)) {
+    for (u in missingTrackers(desired, existing).take((90 - existing.distinct().size).coerceAtLeast(0))) {
       try {
         t.addTracker(u)
         added++

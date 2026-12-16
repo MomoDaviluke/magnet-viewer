@@ -398,6 +398,7 @@ fun MagnetScreen(
                 cacheUsageText = state.cacheUsageText,
                 cacheNote = state.cacheNote,
                 diagnosticsText = diag,
+                onRefreshTrackers = viewModel::refreshTrackers,
                 showBackButton = false,
                 onClearCache = viewModel::clearCacheNow,
                 onSave = viewModel::saveSettings,
