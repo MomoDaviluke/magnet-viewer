@@ -447,9 +447,9 @@ def main() -> int:
                       ("STATE_DELETED", "DELETED"),
                       ("STATE_READY", "READY")):
         check(getattr(states, name, None) == val, f"states.{name} == {val!r}")
-    check(len(states.BOOTSTRAP_TRACKERS) == 5
+    check(len(states.BOOTSTRAP_TRACKERS) == 7
           and all(t.startswith("udp://") for t in states.BOOTSTRAP_TRACKERS),
-          "states.BOOTSTRAP_TRACKERS 5 条 udp tracker 不变")
+          "states.BOOTSTRAP_TRACKERS 7 条 udp tracker 不变")
     check(len(states.DOWNLOAD_STATES) == 10,
           "states.DOWNLOAD_STATES 成员数不变（10）")
     # Wave 2：states 常量的历史再导出兼容层已整体移除——调用方

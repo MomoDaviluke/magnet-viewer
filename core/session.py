@@ -176,7 +176,6 @@ DHT_BOOTSTRAP_NODES = ",".join((
     "router.bittorrent.com:6881",
     "router.utorrent.com:6881",
     "dht.aelitis.com:6881",
-    "router.bitcomet.com:6881",
 ))
 
 PEER_DISCOVERY_SETTINGS: dict = {

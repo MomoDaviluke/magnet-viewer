@@ -321,8 +321,8 @@ def section_magnet(ck):
         atp = ses.added[0]
         ck.check(atp.flags & lt.torrent_flags.upload_mode,
                  "只取元数据：upload_mode")
-        # 默认开关关闭：恰好 5 条，且精确等于 BOOTSTRAP_TRACKERS（守住既有行为）
-        ck.check(len(atp.trackers) == 5, "无 tracker 注入 bootstrap（5 条）")
+        # 默认开关关闭：恰好 7 条，且精确等于 BOOTSTRAP_TRACKERS（守住既有行为）
+        ck.check(len(atp.trackers) == 7, "无 tracker 注入 bootstrap（7 条）")
         ck.check(list(atp.trackers) == list(BOOTSTRAP_TRACKERS),
                  "默认：注入恰为 BOOTSTRAP_TRACKERS（内容/顺序不漂移）")
         ck.check(h in [r.handle for r in reg.torrents.values()]
@@ -344,7 +344,7 @@ def section_magnet(ck):
     finally:
         shutil.rmtree(ws, ignore_errors=True)
 
-    # 开关打开：注入 10 条（udp 5 + http/https 5），前 5 条仍为 udp
+    # 开关打开：注入 14 条（udp 7 + http/https 7），前 7 条仍为 udp
     ws2, reg2, ses2, _, _, _, rs2, _, _ = mk_env(
         extra_trackers_get=lambda: True)
     try:
@@ -352,21 +352,21 @@ def section_magnet(ck):
         ses2.add_result = h2
         rs2._resolve_magnet(MAG)
         atp2 = ses2.added[0]
-        ck.check(len(atp2.trackers) == 10,
-                 "extra_trackers 开：注入 10 条（udp5 + http/https5）")
+        ck.check(len(atp2.trackers) == 14,
+                 "extra_trackers 开：注入 14 条（udp7 + http/https7）")
         ck.check(list(atp2.trackers)
                  == list(BOOTSTRAP_TRACKERS) + list(FALLBACK_TRACKERS),
-                 "10 条 = BOOTSTRAP + FALLBACK，顺序先 udp 后 http")
+                 "14 条 = BOOTSTRAP + FALLBACK，顺序先 udp 后 http")
         ck.check(all(t.startswith("udp://")
-                     for t in list(atp2.trackers)[:5]),
-                 "前 5 条保持 udp（顺序：先 udp 后 http）")
+                     for t in list(atp2.trackers)[:7]),
+                 "前 7 条保持 udp（顺序：先 udp 后 http）")
         ck.check(all(not t.startswith("udp://")
-                     for t in list(atp2.trackers)[5:]),
-                 "后 5 条为 http/https 兜底")
+                     for t in list(atp2.trackers)[7:]),
+                 "后 7 条为 http/https 兜底")
     finally:
         shutil.rmtree(ws2, ignore_errors=True)
 
-    # 回调抛异常：不得崩溃，回落 5 条（兜底语义）
+    # 回调抛异常：不得崩溃，回落 7 条（兜底语义）
     def _boom():
         raise RuntimeError("配置读取失败")
     ws3, reg3, ses3, _, _, _, rs3, _, _ = mk_env(extra_trackers_get=_boom)
@@ -375,8 +375,8 @@ def section_magnet(ck):
         ses3.add_result = h3
         rs3._resolve_magnet(MAG)
         atp3 = ses3.added[0]
-        ck.check(len(atp3.trackers) == 5,
-                 "回调异常：回落 5 条 bootstrap（不崩溃）")
+        ck.check(len(atp3.trackers) == 7,
+                 "回调异常：回落 7 条 bootstrap（不崩溃）")
         ck.check(list(atp3.trackers) == list(BOOTSTRAP_TRACKERS),
                  "回调异常：回落恰为 BOOTSTRAP_TRACKERS")
     finally:

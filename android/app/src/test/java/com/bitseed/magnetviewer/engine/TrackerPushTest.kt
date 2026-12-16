@@ -180,7 +180,7 @@ class TrackerPushTest {
   fun note_disabled_isHonestAboutNoRemoval() {
     val n = extraTrackersNote(false, TrackerPushResult(0, 0))
     assertTrue("关闭文案必须说明「已追加的条目不会移除」：$n", n.contains("不会移除"))
-    assertTrue("并说明新任务只注入 5 条：$n", n.contains("5"))
+    assertTrue("并说明新任务只注入 7 条：$n", n.contains("7"))
   }
 
   @Test
@@ -194,11 +194,11 @@ class TrackerPushTest {
   fun pushTargetsAreExactlyTheAddTimeTrackers() {
     // 推送目标与加种注入面必须是同一个函数输出，否则两条路会漂移
     assertEquals(trackersFor(true), trackersFor(true))
-    assertEquals(10, trackersFor(true).size)
-    assertEquals(5, trackersFor(false).size)
+    assertEquals(14, trackersFor(true).size)
+    assertEquals(7, trackersFor(false).size)
     val t = FakeTarget()
     val r = pushTrackers(trackersFor(true), listOf(t))
-    assertEquals("开启时 10 条全部缺失 → 加 10 条", 10, r.urlsAdded)
+    assertEquals("开启时 14 条全部缺失 → 加 14 条", 14, r.urlsAdded)
     assertEquals(FALLBACK_TRACKERS.size, t.urls.count { it.startsWith("http") })
   }
 }

@@ -102,6 +102,22 @@ class PreviewControlTest {
   // ------------------------------------------------------------ hold 档：清 → 优先级 0 → 撤 auto_managed → pause
 
   @Test
+  fun beginAndResumeSelectBeforeRunning() {
+    val ops = FakeHandleOps()
+    val sched = PreviewScheduler()
+    sched.begin(ops, file())
+    fun assertOrder() {
+      val calls = ops.calls.filter { it.startsWith("prioritizeFiles") || it in listOf("resume", "setAutoManaged", "unsetUploadMode") }
+      assertEquals(listOf("unsetUploadMode", "setAutoManaged", "prioritizeFiles(DEFAULT)", "resume"), calls)
+    }
+    assertOrder()
+    sched.pause()
+    ops.calls.clear()
+    sched.resume()
+    assertOrder()
+  }
+
+  @Test
   fun holdStop_clearsThenZeroesPrioritiesThenUnsetsAutoManagedThenPauses() {
     val ops = FakeHandleOps()
     val sched = PreviewScheduler()

@@ -36,7 +36,9 @@ DOWNLOAD_STATES = {STATE_QUEUED, STATE_META_FETCH, STATE_VALIDATE,
 BOOTSTRAP_TRACKERS = [
     "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.tracker.cl:1337/announce",
-    "udp://tracker.openbittorrent.com:6969/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "udp://open.demonii.com:1337/announce",
     "udp://exodus.desync.com:6969/announce",
     "udp://tracker.torrent.eu.org:451/announce",
 ]
@@ -45,13 +47,15 @@ BOOTSTRAP_TRACKERS = [
 # 诊断 D-2026-09-18：本机 UDP 出站大面积受阻（5 个公共 DHT 引导节点实测
 # 仅 1 个响应），udp:// tracker 大概率同样不可达，而磁力链若不带 ``tr=``
 # 参数，peer 发现就只剩 DHT 一条路。这里补一组走 TCP 443/80 的 tracker 作为
-# 第二条通道，由 ``extra_trackers`` 开关控制（默认开启，关闭时仅追加 5 条 UDP）。
+# 第二条通道，由 ``extra_trackers`` 开关控制（默认开启，关闭时仅追加 7 条 UDP）。
 FALLBACK_TRACKERS = [
     "http://tracker.opentrackr.org:1337/announce",
     "https://tracker.opentrackr.org:443/announce",
-    "http://open.tracker.cl:80/announce",
-    "http://tracker.openbittorrent.com:80/announce",
-    "https://tracker.torrent.eu.org:443/announce",
+    "http://tracker.dler.org:6969/announce",
+    "https://tracker.dler.com/announce",
+    "http://tracker.mywaifu.best:6969/announce",
+    "http://tracker.renfei.net:8080/announce",
+    "http://tracker2.dler.org:80/announce",
 ]
 
 

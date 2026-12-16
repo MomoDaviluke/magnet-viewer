@@ -1,6 +1,8 @@
 package com.bitseed.magnetviewer.ui.magnet
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +18,7 @@ import com.bitseed.magnetviewer.core.states.STATE_DOWNLOADING
 import com.bitseed.magnetviewer.core.states.STATE_FAILED
 import com.bitseed.magnetviewer.core.states.STATE_META_FETCH
 import com.bitseed.magnetviewer.core.states.STATE_PAUSED
+import com.bitseed.magnetviewer.core.states.STATE_STOPPED
 import com.bitseed.magnetviewer.data.AppLog
 import com.bitseed.magnetviewer.data.AppSettings
 import com.bitseed.magnetviewer.data.FileExport
@@ -118,7 +121,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
               it.copy(busy = false, statusText = "元数据就绪：${result.name}（任务列表已更新）")
             }
           }
-          persistence.upsertRecordFromResult(infoHash, result, STATE_PAUSED, download = download)
+          persistence.upsertRecordFromResult(infoHash, result, currentTaskState(infoHash), download = download)
           persistence.requestResume("元数据就绪")
           refreshTasksSoon()
         }
@@ -210,7 +213,34 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
       log = ::log,
     )
 
+  private fun currentTaskState(hash: String) = engine.taskState(hash) ?: STATE_PAUSED
+
+  private val connectivity = runCatching { appContext.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+  private var networkJob: Job? = null
+  private val callback = object : ConnectivityManager.NetworkCallback() {
+    private var current = runCatching { connectivity?.activeNetwork }.getOrNull()
+
+    override fun onAvailable(network: Network) {
+      if (current == network) return
+      current = network
+      networkJob?.cancel()
+      networkJob = viewModelScope.launch(Dispatchers.IO) {
+        delay(1500)
+        engine.onNetworkChanged()
+      }
+    }
+
+    override fun onLost(network: Network) {
+      if (current == network) {
+        current = null
+        networkJob?.cancel()
+      }
+    }
+  }
+
   init {
+    runCatching { connectivity?.registerDefaultNetworkCallback(callback) }
+      .onFailure { log("无法监听默认网络变化") }
     startPolling()
     observeSettings()
     loadHistoryAsync()
@@ -327,6 +357,10 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
       if (dir == null) return@launch
       syncFocusFromEngine()
       refreshTasksSoon()
+      if (engine.taskResult(currentInfoHash) == null && engine.taskState(currentInfoHash) in setOf(STATE_PAUSED, STATE_STOPPED)) {
+        _state.update { it.copy(busy = false, statusText = "任务已暂停，请在任务列表继续") }
+        return@launch
+      }
       persistence.enforceCacheLimit("解析后")
       persistence.refreshCacheUsage()
       watchdog?.cancel()
@@ -335,7 +369,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
           delay(timeoutSeconds * 1000L)
           if (_state.value.busy) {
             _state.update {
-              it.copy(busy = false, statusText = "", errorText = "资源无做种（${timeoutSeconds}s 内未获取到元数据）")
+              it.copy(busy = false, statusText = "", errorText = "获取元数据超时（${timeoutSeconds}s）· ${engine.networkDiagnostics()}")
             }
           }
         }
@@ -999,6 +1033,8 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
         while (isActive) {
           try {
             ticks++
+            withContext(Dispatchers.IO) { engine.pollNetwork() }
+            _state.update { it.copy(networkNote = engine.networkDiagnostics()) }
             syncFromEngine()
             if (_state.value.gallery.open) galleryController.refreshGallery()
             if (ticks % CACHE_USAGE_EVERY_TICKS == 1) persistence.refreshCacheUsage()
@@ -1015,6 +1051,8 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   }
 
   override fun onCleared() {
+    runCatching { connectivity?.unregisterNetworkCallback(callback) }
+    networkJob?.cancel()
     pollJob?.cancel()
     watchdog?.cancel()
     settingsJob?.cancel()

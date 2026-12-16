@@ -1,5 +1,7 @@
 package com.bitseed.magnetviewer.engine
 
+import com.bitseed.magnetviewer.data.DhtNodeStore
+import org.libtorrent4j.alerts.*
 import com.bitseed.magnetviewer.core.PREVIEW_CACHE_CONVERT
 import com.bitseed.magnetviewer.core.PREVIEW_CACHE_HOLD
 import com.bitseed.magnetviewer.core.model.ParseResult
@@ -18,6 +20,7 @@ import com.bitseed.magnetviewer.core.states.STATE_DELETED
 import com.bitseed.magnetviewer.core.states.STATE_DOWNLOADING
 import com.bitseed.magnetviewer.core.states.STATE_FAILED
 import com.bitseed.magnetviewer.core.states.STATE_META_FETCH
+import com.bitseed.magnetviewer.core.states.STATE_STOPPED
 import com.bitseed.magnetviewer.core.states.STATE_PAUSED
 import com.bitseed.magnetviewer.core.states.STATE_QUEUED
 import com.bitseed.magnetviewer.core.states.STATE_READY
@@ -191,6 +194,21 @@ internal class EngineTask(
   /** 元数据获取起表（毫秒；0 = 不在等待元数据）。每任务独立计时 → 多任务各自超时。 */
   @Volatile var metaStartedMs: Long = 0L
 
+  fun selectPreview(path: String) {
+    // 正式下载临时预览其他文件时，保留原选集（含空列表表示全选）。
+    if (!download || saveDir?.parentFile?.name == ".preview") selected = listOf(path)
+    download = true
+    state = STATE_DOWNLOADING
+    error = ""
+  }
+
+  fun restartMetadata(now: Long): Boolean {
+    if (result != null || state == STATE_PAUSED || state == STATE_STOPPED) return false
+    state = STATE_META_FETCH
+    error = ""
+    metaStartedMs = now
+    return true
+  }
   val name: String get() = result?.name ?: infoHash
   val totalSize: Long get() = result?.totalSize ?: 0L
 }
@@ -248,6 +266,94 @@ class BtEngine(private val listener: Listener) : EngineControl {
      * 默认空实现：只有关心持久化的宿主（ViewModel）需要覆写。
      */
     fun onTaskStateChanged(infoHash: String, state: String) {}
+  }
+
+  @Volatile private var ipv4 = 0
+  @Volatile private var ipv6 = 0
+  @Volatile private var failedAt = 0L
+  @Volatile private var dhtCount = 0
+  @Volatile private var replies = 0
+  @Volatile private var errors = 0
+  @Volatile private var trackerError = ""
+  @Volatile private var peers = 0
+  private var fallback = false
+  private var nextStats = 0L
+  private var nextSnapshot = 0L
+  private var lastSummary = ""
+  private var warmed = false
+  private var closing = false
+
+  fun networkDiagnostics(): String {
+    val dht = if (sessionProxy(lastProxy).forceProxy) "代理关闭发现" else dhtCount.toString()
+    return "监听 IPv4 ${ipv4.takeIf { it > 0 } ?: "-"} / IPv6 ${ipv6.takeIf { it > 0 } ?: "-"} · DHT $dht · Tracker 成功 $replies 失败 $errors $trackerError · Peer $peers"
+  }
+
+  // 在 IO 轮询线程执行，不在 JNI 告警回调中重入会话或写文件。
+  @Synchronized
+  fun pollNetwork() {
+    if (closing || !started || !isRunning()) return
+    val now = System.nanoTime()
+    try {
+      if (!fallback && ipv4 == 0 && failedAt != 0L && now - failedAt > 1_500_000_000L) {
+        fallback = true
+        manager.applySettings(SettingsPack().apply { listenInterfaces("0.0.0.0:0") })
+        log("监听失败，回退 IPv4 随机端口")
+      }
+      val direct = !sessionProxy(lastProxy).forceProxy
+      val root = cacheRoot
+      val session = SessionHandle(manager.swig())
+      if (direct && !warmed && root != null) {
+        warmed = true
+        val nodes = DhtNodeStore(root).load()
+        nodes.forEach { (ip, port) -> session.addDhtNode(org.libtorrent4j.Pair(ip, port)) }
+        log("DHT 预热 ${nodes.size} 个节点")
+      }
+      if (now >= nextStats) {
+        nextStats = now + 15_000_000_000L
+        if (direct) session.postDhtStats()
+        val summary = networkDiagnostics()
+        if (summary != lastSummary) log(summary)
+        lastSummary = summary
+      }
+      if (direct && root != null && now >= nextSnapshot) {
+        nextSnapshot = now + 120_000_000_000L
+        // session_state 只取 DHT，保持原生快照存活直到所有端点都已复制。
+        val snapshot = manager.swig().session_state(SessionHandle.SAVE_DHT_STATE)
+        val state = snapshot.getDht_state()
+        val entries = listOf(state.getNodes(), state.getNodes6()).flatMap { endpoints ->
+          (0 until minOf(64, endpoints.size)).map { index ->
+            val endpoint = org.libtorrent4j.UdpEndpoint(endpoints[index])
+            "${endpoint.address()}:${endpoint.port()}"
+          }
+        }
+        java.lang.ref.Reference.reachabilityFence(snapshot)
+        DhtNodeStore(root).save(entries)
+      }
+    } catch (e: Exception) {
+      log("网络诊断失败：${e.javaClass.simpleName}")
+    }
+  }
+
+  @Synchronized
+  fun onNetworkChanged() {
+    if (closing || !started || !isRunning()) return
+    val direct = !sessionProxy(lastProxy).forceProxy
+    val tasks = synchronized(taskLock) {
+      taskMap.values.filter { it.state == STATE_META_FETCH || it.state == STATE_DOWNLOADING }
+    }
+    runCatching { SessionHandle(manager.swig()).reopenNetworkSockets() }
+      .onFailure { log("网络切换后重开套接字失败") }
+    var count = 0
+    for (t in tasks) {
+      val h = t.handle ?: continue
+      if (!isHandleUsable(h)) continue
+      runCatching {
+        h.forceReannounce()
+        if (direct) h.forceDHTAnnounce()
+        count++
+      }.onFailure { log("网络切换后重新通告失败") }
+    }
+    log("默认网络变化，重新通告 $count 个任务，DHT=$direct")
   }
 
   private val manager = SessionManager()
@@ -323,7 +429,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
   @Volatile private var lastPortMapping: Boolean = true
 
   /**
-   * 兜底 tracker 开关（诊断 D-2026-09-18）：**加种时**决定合并 5 条还是 10 条
+   * 兜底 tracker 开关（诊断 D-2026-09-18）：**加种时**决定合并 7 条还是 14 条
    * （见 [mergeTrackers]），运行中经 [applyExtraTrackers] 追加到现有句柄。
    * 默认 true：与桌面及 SettingsStore 同步提升，国内宽带/移动网络下默认启用 HTTP/HTTPS 通道。
    */
@@ -365,6 +471,13 @@ class BtEngine(private val listener: Listener) : EngineControl {
     object : AlertListener {
       override fun types(): IntArray =
         intArrayOf(
+          AlertType.LISTEN_SUCCEEDED.swig(),
+          AlertType.LISTEN_FAILED.swig(),
+          AlertType.DHT_BOOTSTRAP.swig(),
+          AlertType.DHT_STATS.swig(),
+          AlertType.TRACKER_REPLY.swig(),
+          AlertType.TRACKER_ERROR.swig(),
+          AlertType.FILE_ERROR.swig(),
           AlertType.METADATA_RECEIVED.swig(),
           AlertType.METADATA_FAILED.swig(),
           AlertType.ADD_TORRENT.swig(),
@@ -439,6 +552,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /** 键名 → swig `settings_pack.int_types`（未知名返回 null，由调用方记日志）。 */
   private fun intTypeOf(name: String): org.libtorrent4j.swig.settings_pack.int_types? =
     when (name) {
+      "in_enc_policy" -> org.libtorrent4j.swig.settings_pack.int_types.in_enc_policy
+      "out_enc_policy" -> org.libtorrent4j.swig.settings_pack.int_types.out_enc_policy
+      "allowed_enc_level" -> org.libtorrent4j.swig.settings_pack.int_types.allowed_enc_level
       "connection_speed" -> org.libtorrent4j.swig.settings_pack.int_types.connection_speed
       "unchoke_slots_limit" -> org.libtorrent4j.swig.settings_pack.int_types.unchoke_slots_limit
       "num_optimistic_unchoke_slots" ->
@@ -470,6 +586,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /** 键名 → swig `settings_pack.bool_types`（未知名返回 null，由调用方记日志）。 */
   private fun boolTypeOf(name: String): org.libtorrent4j.swig.settings_pack.bool_types? =
     when (name) {
+      "validate_https_trackers" -> org.libtorrent4j.swig.settings_pack.bool_types.validate_https_trackers
+      "prefer_rc4" -> org.libtorrent4j.swig.settings_pack.bool_types.prefer_rc4
+      "listen_system_port_fallback" -> org.libtorrent4j.swig.settings_pack.bool_types.listen_system_port_fallback
       "prioritize_partial_pieces" ->
         org.libtorrent4j.swig.settings_pack.bool_types.prioritize_partial_pieces
       "dht_aggressive_lookups" ->
@@ -512,6 +631,18 @@ class BtEngine(private val listener: Listener) : EngineControl {
       currentResult = null
       started = false
     }
+    ipv4 = 0
+    ipv6 = 0
+    failedAt = 0L
+    fallback = false
+    closing = false
+    warmed = false
+    replies = 0
+    errors = 0
+    trackerError = ""
+    dhtCount = 0
+    nextSnapshot = System.nanoTime() + 30_000_000_000L
+    nextStats = System.nanoTime()
     log("会话启动中（监听 $LISTEN_INTERFACES）…")
     return try {
       val settings = SettingsPack.defaultSettings()
@@ -525,7 +656,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       settings.connectionsLimit(EngineTuning.CONNECTIONS_LIMIT)
       settings.alertQueueSize(5000)
       settings.setMaxMetadataSize(MAX_METADATA_SIZE)
-      settings.activeDownloads(3)
+      settings.activeDownloads(8)
       applyTuning(settings) // 性能专项 P-2：吞吐参数（详见 EngineTuning）
       manager.addListener(alertListener)
       manager.start(SessionParams(settings))
@@ -540,7 +671,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
       try {
         val settings = SettingsPack.defaultSettings()
         applyProxySettings(settings, sessionProxy(lastProxy), lastPortMapping)
+        fallback = true
         settings.listenInterfaces("0.0.0.0:0")
+        settings.activeDownloads(8)
         // 回退分支同样下发多节点 bootstrap（与主分支同源，避免两处漂移）
         settings.setDhtBootstrapNodes(DHT_BOOTSTRAP_NODES)
         settings.connectionsLimit(EngineTuning.CONNECTIONS_LIMIT)
@@ -654,6 +787,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   /** 关闭会话（阻塞，务必在 IO 线程调用）。 */
   fun shutdown() {
+    synchronized(this) { closing = true }
     log("会话关闭中…")
     // 退出前尽力把 fastresume 落盘（有界等待；超时只告警——桌面 drain_resume_alerts 同款语义）
     try {
@@ -706,6 +840,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    *
    * @return 落盘目录（`<cacheRoot>/.preview/<infohash>`）；失败返回 null。
    */
+  @Synchronized
   fun addMagnet(uri: String, cacheRoot: File): File? {
     if (!ensureStarted()) {
       log("加种中止：会话不可用")
@@ -742,14 +877,43 @@ class BtEngine(private val listener: Listener) : EngineControl {
         // 审计 2026-09-29（P2，J-01 残留）：第 4 参 download 原先落默认值 true，
         // 仅解析任务重复解析会被宿主改回下载型（重启后被当下载任务恢复续传）。
         // 对照 onMetadataReady 正常路径传 task.download 的写法。
-        if (done != null) listener.onMetadataReady(existing.infoHash, done, true, existing.download)
-        listener.onStatus("该磁力链已在任务列表（复用既有任务，不重复建）")
-        publishActivity()
-        return dir
+        if (done != null) {
+          listener.onMetadataReady(existing.infoHash, done, true, existing.download)
+          return dir
+        }
+        if (!synchronized(taskLock) { existing.restartMetadata(System.currentTimeMillis()) }) {
+          listener.onStatus("任务已暂停，请在任务列表继续")
+          return dir
+        }
+        existing.source = uri
+        pauseAfterMetadataHashes.remove(existing.infoHash)
+        val h = existing.handle
+        if (h != null && isHandleUsable(h)) {
+          try {
+            pushTrackers(mergeTrackers(atp.getTrackers(), lastExtraTrackers), listOf(TorrentHandleOps(h)))
+            metaFetching = true
+            metaTimeoutFired = false
+            metaFetchStartMs = existing.metaStartedMs
+            h.unsetFlags(TorrentFlags.AUTO_MANAGED.or_(TorrentFlags.PAUSED))
+            h.resume()
+            h.forceReannounce()
+            if (!sessionProxy(lastProxy).forceProxy) h.forceDHTAnnounce()
+            if (h.torrentFile() != null) onMetadataReceived(h)
+            publishActivity()
+            return dir
+          } catch (e: Exception) {
+            log("重试异常，重新加种：${e.javaClass.simpleName}")
+          }
+        }
+        // 保留下载选择和原落盘目录，注册时替换失效句柄。
+        synchronized(taskLock) {
+          existing.handle = null
+          taskAliases.entries.removeAll { it.value == existing.infoHash }
+        }
       }
     }
     val ih = magnetHash
-    val dir = previewDir(cacheRoot, ih)
+    val dir = taskOf(ih)?.saveDir ?: previewDir(cacheRoot, ih)
     // 落盘目录必须在 addTorrent **之前**建好：目录不存在时加种会失败
     if (!dir.exists() && !dir.mkdirs()) {
       log("加种中止：无法创建落盘目录 " + dir.path)
@@ -1100,8 +1264,41 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   // ---------------------------------------------------------------- 告警
 
+  // 仅告警线程访问，按告警类型去重，不保留 tracker URL 或代理凭据。
+  private val lastAlert = mutableMapOf<AlertType, Pair<String, Long>>()
+
+  private fun reportNetworkAlert(type: AlertType, message: String) {
+    val now = System.nanoTime()
+    val previous = lastAlert[type]
+    if (previous != null && previous.first == message && now - previous.second < 15_000_000_000L) return
+    lastAlert[type] = message to now
+    log(message)
+    if (type == AlertType.FILE_ERROR) listener.onStatus(message)
+  }
+
   private fun onAlert(a: Alert<*>) {
     when (a.type()) {
+      AlertType.LISTEN_SUCCEEDED -> {
+        val bound = a as ListenSucceededAlert
+        if (bound.address().isV4) ipv4 = bound.port() else ipv6 = bound.port()
+        reportNetworkAlert(a.type(), "监听成功 ${bound.address()} 端口 ${bound.port()}")
+      }
+      AlertType.LISTEN_FAILED -> {
+        val failed = a as ListenFailedAlert
+        if (failedAt == 0L) failedAt = System.nanoTime()
+        reportNetworkAlert(a.type(), "监听失败 ${failed.address()} 端口 ${failed.port()} 错误码 ${failed.error().getValue()}")
+      }
+      AlertType.DHT_BOOTSTRAP -> reportNetworkAlert(a.type(), "DHT 引导完成")
+      AlertType.DHT_STATS -> dhtCount = (a as DhtStatsAlert).routingTable().sumOf { it.numNodes() }
+      AlertType.TRACKER_REPLY -> replies++
+      AlertType.TRACKER_ERROR -> {
+        errors++
+        trackerError = "错误码 " + (a as TrackerErrorAlert).error().getValue()
+      }
+      AlertType.FILE_ERROR -> {
+        val message = "文件读写失败，错误码 " + (a as FileErrorAlert).error().getValue()
+        reportNetworkAlert(a.type(), message)
+      }
       AlertType.METADATA_RECEIVED -> {
         val h = (a as? MetadataReceivedAlert)?.handle() ?: return
         onMetadataReceived(h)
@@ -1278,12 +1475,11 @@ class BtEngine(private val listener: Listener) : EngineControl {
       pauseAfterMetadataHashes.remove(ih) || pauseAfterMetadataHashes.remove(magnetHash)
     val keepDownloading =
       !pauseAfterMeta && (continuationHashes.remove(ih) || continuationHashes.remove(magnetHash))
-    val wantDownload = keepDownloading || task.download
+    val wantDownload = !pauseAfterMeta && (keepDownloading || task.download)
+    var activated = false
     try {
       if (wantDownload) {
-        h.unsetFlags(TorrentFlags.AUTO_MANAGED)
-        h.resume()
-        log("元数据到位（下载型任务）：保持下载，不暂停、不清优先级")
+        activated = activateTask(task)
       } else {
         val n = ti.numFiles()
         if (n > 0) h.prioritizeFiles(Priority.array(Priority.IGNORE, n))
@@ -1297,13 +1493,13 @@ class BtEngine(private val listener: Listener) : EngineControl {
       listener.onStatus("暂停句柄失败（不影响清单）：" + (e.message ?: e.javaClass.simpleName))
     }
     val newState = when {
-      wantDownload -> STATE_DOWNLOADING
+      wantDownload -> if (activated) STATE_DOWNLOADING else STATE_FAILED
       task.download -> STATE_PAUSED
       else -> STATE_PAUSED
     }
     synchronized(taskLock) {
       task.state = newState
-      task.error = ""
+      if (newState != STATE_FAILED) task.error = ""
       task.metaStartedMs = 0L
     }
     if (task.infoHash == currentInfoHash) {
@@ -1727,8 +1923,10 @@ class BtEngine(private val listener: Listener) : EngineControl {
           pausedCount++
           log("恢复：任务已暂停但缺元数据 → 先放开拉元数据，元数据到位后再暂停回原状态")
         } else {
-          h.resume()
-          h.unsetFlags(TorrentFlags.AUTO_MANAGED)
+          if (!hasMeta) {
+            h.unsetFlags(TorrentFlags.AUTO_MANAGED)
+            h.resume()
+          }
           downloadingCount++
         }
       } catch (e: Throwable) {
@@ -1756,6 +1954,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         et.selected = t.selected
         et.error = ""
       }
+      if (hasMeta && et.download && !plan.pauseAfterAdd && state == STATE_DOWNLOADING) activateTask(et)
       if (currentInfoHash.isEmpty()) {
         focusTaskImpl(plan.infoHash)
         if (!hasMeta) {
@@ -1772,12 +1971,12 @@ class BtEngine(private val listener: Listener) : EngineControl {
           "（resume=${if (plan.useResume) "命中" else if (plan.resumeBroken) "损坏" else "缺失"}，" +
           "暂停=${plan.pauseAfterAdd}）"
       )
-      listener.onTaskStateChanged(plan.infoHash, state)
+      listener.onTaskStateChanged(plan.infoHash, et.state)
       out.add(
         RestoredTask(
           infoHash = plan.infoHash,
           name = result?.name ?: t.name,
-          state = state,
+          state = et.state,
           resumeUsed = plan.useResume,
           resumePresent = bytes != null,
           resumeBroken = plan.resumeBroken,
@@ -1854,6 +2053,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
   }
 
   /** 公开：某任务是否有清单（UI 取清单用）。 */
+  fun taskState(infoHash: String): String? = synchronized(taskLock) { taskOf(infoHash)?.state }
+
   fun taskResult(infoHash: String): ParseResult? = taskOf(infoHash)?.result
 
   /** 公开：某任务是否下载型（转正/预览过）。 */
@@ -1994,7 +2195,12 @@ class BtEngine(private val listener: Listener) : EngineControl {
     if (t.infoHash != currentInfoHash) {
       // 切换焦点 = 停掉当前预览（同一时刻只播一个）
       try {
-        if (scheduler.active) scheduler.stop()
+        if (scheduler.active) {
+          val prev = taskOf(currentInfoHash)
+          val keep = prev != null && prev.download && prev.state == STATE_DOWNLOADING
+          scheduler.stop(releaseOnly = keep)
+          if (keep && prev != null) activateTask(prev)
+        }
       } catch (e: Throwable) {
         log("焦点切换停预览异常：" + (e.message ?: e.javaClass.simpleName))
       }
@@ -2162,7 +2368,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         log("继续任务（等元数据）异常：" + (e.message ?: e.javaClass.simpleName))
       }
     } else if (t.download) {
-      activateTask(t)
+      if (!activateTask(t)) return false
     } else {
       // 「只解析」任务点继续 = 重新放开去拉元数据/保持只读（不下载本体）
       try {
@@ -2302,7 +2508,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
       t.error = ""
     }
     // 继续下载「该文件」（selected 为空 = 全部非 pad 文件）
-    activateTask(t, selected)
+    if (!activateTask(t, selected)) return false
     requestResumeDataFor(t, "转正")
     listener.onTaskStateChanged(t.infoHash, STATE_DOWNLOADING)
     listener.onStatus("已转正：数据目录 → ${toDir.path}（继续下载 ${selected.size} 个文件）")
@@ -2311,11 +2517,11 @@ class BtEngine(private val listener: Listener) : EngineControl {
   }
 
   /** 让任务真正开始下载（桌面 `activate_download`：解 upload_mode → 按 selected 置文件优先级 → auto_managed → resume）。 */
-  private fun activateTask(t: EngineTask, selected: List<String>? = null) {
+  private fun activateTask(t: EngineTask, selected: List<String>? = null): Boolean {
     val h = t.handle
     if (h == null || !isHandleUsable(h)) {
       log("激活任务中止：句柄不可用（${t.infoHash.take(12)}…）")
-      return
+      return false
     }
     try {
       h.unsetFlags(TorrentFlags.UPLOAD_MODE)
@@ -2333,14 +2539,29 @@ class BtEngine(private val listener: Listener) : EngineControl {
             // selected 为空 = 全选（桌面 `not selected or f.path in selected` 的同一判式）
             if (sel.isEmpty() || (p != null && p in sel)) prio[i] = Priority.DEFAULT
           }
+          if (prio.all { it == Priority.IGNORE }) {
+            h.unsetFlags(TorrentFlags.AUTO_MANAGED)
+            h.pause()
+            t.state = STATE_FAILED
+            t.error = "所选文件与种子不匹配，请重新选择"
+            log(t.error)
+            listener.onTaskStateChanged(t.infoHash, STATE_FAILED)
+            listener.onStatus(t.error)
+            return false
+          }
           h.prioritizeFiles(prio)
         }
       }
       if (t.priority > 0) applyQueueOrder()
       h.resume()
       log("任务已激活：${t.infoHash.take(12)}… 选中 ${sel.size} 个文件（selected 空 = 全选）")
+      return true
     } catch (e: Throwable) {
       log("激活任务异常（${t.infoHash.take(12)}…）：" + (e.message ?: e.javaClass.simpleName))
+      t.state = STATE_FAILED
+      t.error = "激活下载失败"
+      listener.onTaskStateChanged(t.infoHash, STATE_FAILED)
+      return false
     }
   }
 
@@ -2508,10 +2729,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
     val t = taskOf(currentInfoHash)
     if (t != null) {
       synchronized(taskLock) {
-        t.download = true
-        t.selected = listOf(file.path)
-        t.state = STATE_DOWNLOADING
-        t.error = ""
+        t.selectPreview(file.path)
       }
       requestResumeDataFor(t, "预览开始")
     } else {
@@ -2695,6 +2913,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    * 的移植）：未启用代理或主机为空 → `proxy_type=none`，**且** peer/tracker 两条连接开关
    * **一起**回落 false（只重置 proxy_type 会让 tracker 继续走旧代理——历史缺陷）。
    */
+  @Synchronized
   fun applyProxy(cfg: ProxyConfig) {
     lastProxy = cfg
     val s = sessionProxy(cfg)
@@ -2899,17 +3118,24 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /** 当前阶段（[EngineActivity] 的 phase，见 EngineActivity.kt 的取值语义）。 */
   private fun currentPhase(): String {
     val s = scheduler
-    return when {
-      metaFetching -> PHASE_META
-      s.active && s.released -> {
-        // convert 档释放：文件按优先级继续缓存；下完（progress >= 1）即视为无任务
-        val p = statusReadingOrNull()?.progress
-        if (p != null && p < 1f) PHASE_DOWNLOAD else PHASE_IDLE
+    var anyDownloading = false
+    var anyMetaFetch = false
+    synchronized(taskLock) {
+      for (t in taskMap.values) {
+        if (t.state == STATE_DOWNLOADING) anyDownloading = true
+        else if (t.state == STATE_META_FETCH) anyMetaFetch = true
       }
-      s.active && s.paused -> PHASE_PAUSED
-      s.active -> PHASE_PREVIEW
-      else -> PHASE_IDLE
     }
+    val progress = if (s.active && s.released) statusReadingOrNull()?.progress else null
+    return resolveEnginePhase(
+      metaFetching = metaFetching,
+      schedulerActive = s.active,
+      schedulerReleased = s.released,
+      schedulerPaused = s.paused,
+      progress = progress,
+      anyDownloading = anyDownloading,
+      anyMetaFetch = anyMetaFetch,
+    )
   }
 
   /**
@@ -2921,6 +3147,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
     try {
       val phase = currentPhase()
       val reading = statusReadingOrNull()
+      peers = reading?.peers ?: 0
       val result = currentResult
       val f = previewFile
       val title =
@@ -2930,10 +3157,12 @@ class BtEngine(private val listener: Listener) : EngineControl {
           else -> currentInfoHash
         }
       val percent =
-        if (phase == PHASE_PREVIEW || phase == PHASE_PAUSED || phase == PHASE_DOWNLOAD) {
-          (scheduler.bufferProgress() * 100.0).toInt().coerceIn(0, 100)
-        } else {
-          0
+        when {
+          scheduler.active && (phase == PHASE_PREVIEW || phase == PHASE_PAUSED || phase == PHASE_DOWNLOAD) ->
+            (scheduler.bufferProgress() * 100.0).toInt().coerceIn(0, 100)
+          phase == PHASE_DOWNLOAD ->
+            ((reading?.progress ?: 0f) * 100f).toInt().coerceIn(0, 100)
+          else -> 0
         }
       EngineHub.publish(
         EngineActivity(
@@ -3000,6 +3229,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    * **每任务独立计时**（多任务：一个任务没做种不该把别人的钟一起打掉）。焦点任务的超时
    * 额外走 [Listener.onMetadataError]（UI 的 busy 态据此收尾）。
    */
+  @Synchronized
   private fun checkMetadataTimeout() {
     val limit = metadataTimeoutSeconds.toLong() * 1000L
     if (limit <= 0) return
@@ -3013,7 +3243,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         if (now - start < limit) continue
         t.metaStartedMs = 0L
         t.state = STATE_FAILED
-        t.error = "资源无做种（${metadataTimeoutSeconds}s 内未获取到元数据）"
+        t.error = "获取元数据超时（${metadataTimeoutSeconds}s）· ${networkDiagnostics()}"
         timedOut.add(t)
       }
     }
@@ -3028,6 +3258,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
           log("元数据超时 pause 句柄异常（${t.infoHash.take(12)}…）：" + (e.message ?: e.javaClass.simpleName))
         }
       }
+      if (currentInfoHash == t.infoHash) metaFetching = false
       val msg = t.error
       log("元数据超时（${t.infoHash.take(12)}…）：$msg")
       listener.onTaskStateChanged(t.infoHash, STATE_FAILED)
@@ -3037,18 +3268,32 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   override fun onPauseRequest() {
     log("前台服务动作：暂停")
-    if (!pausePreview()) listener.onStatus("当前没有可暂停的预览任务")
+    if (pausePreview()) return
+    val ih = currentInfoHash
+    if (ih.isNotEmpty() && pauseTask(ih)) return
+    listener.onStatus("当前没有可暂停的下载或预览任务")
   }
 
   override fun onResumeRequest() {
     log("前台服务动作：继续")
-    if (!resumePreview()) listener.onStatus("继续失败：没有可恢复的预览任务或句柄已失效")
+    if (resumePreview()) return
+    val ih = currentInfoHash
+    if (ih.isNotEmpty() && resumeTask(ih)) return
+    listener.onStatus("继续失败：没有可恢复的任务或句柄已失效")
   }
 
   override fun onStopRequest() {
     log("前台服务动作：停止")
-    stopPreview()
-    listener.onStatus("已停止当前任务（模式：$cacheMode）")
+    if (scheduler.active) {
+      stopPreview()
+      listener.onStatus("已停止当前任务（模式：$cacheMode）")
+      return
+    }
+    val active = synchronized(taskLock) {
+      taskMap.values.filter { it.state == STATE_DOWNLOADING }.map { it.infoHash }
+    }
+    active.forEach { pauseTask(it) }
+    listener.onStatus("已停止当前任务")
   }
 
   /**
@@ -3057,9 +3302,15 @@ class BtEngine(private val listener: Listener) : EngineControl {
    */
   override fun onTimeoutPause() {
     log("前台服务超时：优雅暂停任务")
-    val ok = pausePreview()
+    var pausedAny = pausePreview()
+    val active = synchronized(taskLock) {
+      taskMap.values.filter { it.state == STATE_DOWNLOADING }.map { it.infoHash }
+    }
+    for (ih in active) {
+      if (pauseTask(ih)) pausedAny = true
+    }
     listener.onStatus(
-      if (ok) "前台服务到达系统时限，下载已暂停（可在应用内继续）" else "前台服务到达系统时限，任务已转入暂停"
+      if (pausedAny) "前台服务到达系统时限，下载已暂停（可在应用内继续）" else "前台服务到达系统时限，任务已转入暂停"
     )
     publishActivity(note = FGS_TIMEOUT_TEXT)
   }
@@ -3163,7 +3414,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
   private companion object {
     const val TAG = "MagnetViewer"
     /** IPv4 + IPv6 双栈监听：国内 4G/5G 与宽带 IPv6 公网直达，大幅提升 NAT 穿透与可连 Peer 数。 */
-    const val LISTEN_INTERFACES = "0.0.0.0:6881,[::]:6881"
+    const val LISTEN_INTERFACES = "0.0.0.0:0,[::]:0"
     const val PIECE_TICK_THROTTLE_MS = 150L
     const val MAX_METADATA_SIZE = 8 * 1024 * 1024
     const val SHA1_HEX_LEN = 40
@@ -3176,11 +3427,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
      * DHT 引导节点（逗号分隔，对齐桌面 `core/session.py::DHT_BOOTSTRAP_NODES`）。
      * libtorrent4j 默认只有 dht.libtorrent.org 一个节点；多写几个公共 router，
      * 任何一个通路由表就能起步，冗余本身即收益（受限网络里单点不可达是常态）。
-     * 注意 `router.bitcomet.com` 桌面有但本机 DNS 解析失败——保留不影响启动
-     * （bootstrap 逐条并发、失败静默），与桌面清单逐值一致优先。
      */
     const val DHT_BOOTSTRAP_NODES: String =
       "dht.libtorrent.org:25401,dht.transmissionbt.com:6881,router.bittorrent.com:6881," +
-        "router.utorrent.com:6881,dht.aelitis.com:6881,router.bitcomet.com:6881"
+        "router.utorrent.com:6881,dht.aelitis.com:6881"
   }
 }

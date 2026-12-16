@@ -14,6 +14,32 @@ const val PHASE_PAUSED = "paused"
 const val PHASE_DOWNLOAD = "download"
 
 /**
+ * 活动阶段纯判定（JVM 可测）：
+ * 既覆盖预览调度器，也覆盖「转正/勾选下载（未走预览调度器）」与后台元数据拉取任务，
+ * 避免纯下载任务被前台服务误判空闲而在 3 秒后自停、释放唤醒锁。
+ */
+internal fun resolveEnginePhase(
+  metaFetching: Boolean,
+  schedulerActive: Boolean,
+  schedulerReleased: Boolean,
+  schedulerPaused: Boolean,
+  progress: Float?,
+  anyDownloading: Boolean,
+  anyMetaFetch: Boolean,
+): String =
+  when {
+    metaFetching -> PHASE_META
+    schedulerActive && schedulerReleased ->
+      if ((progress != null && progress < 1f) || anyDownloading) PHASE_DOWNLOAD else PHASE_IDLE
+    schedulerActive && schedulerPaused ->
+      if (anyDownloading) PHASE_DOWNLOAD else PHASE_PAUSED
+    schedulerActive -> PHASE_PREVIEW
+    anyDownloading -> PHASE_DOWNLOAD
+    anyMetaFetch -> PHASE_META
+    else -> PHASE_IDLE
+  }
+
+/**
  * 一次「引擎在干什么」的快照（引擎写、宿主/前台服务读）。
  *
  * 两个派生判据分得开，因为它们对应两件不同的事：

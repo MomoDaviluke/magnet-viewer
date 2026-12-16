@@ -25,17 +25,17 @@ class TrackerFallbackTest {
   @Test
   fun defaultPath_isExactlyBootstrapTrackers() {
     assertEquals(
-      "extraTrackers=false 必须逐字等于既有 5 条（老路径不许被改动）",
+      "extraTrackers=false 必须逐字等于既有 7 条（老路径不许被改动）",
       BOOTSTRAP_TRACKERS,
       trackersFor(false),
     )
-    assertEquals(5, trackersFor(false).size)
+    assertEquals(7, trackersFor(false).size)
     assertEquals(BOOTSTRAP_TRACKERS.size, trackersFor(false).size)
   }
 
   @Test
   fun defaultPath_allUdp() {
-    // 基线那 5 条全是 udp:// —— 这是桌面 parity 夹具冻结的形态，不许漂移
+    // 基线那 7 条全是 udp:// —— 这是桌面 parity 夹具冻结的形态，不许漂移
     assertTrue(
       "基线 tracker 必须全为 udp://（桌面 parity 冻结）",
       trackersFor(false).all { it.startsWith("udp://") },
@@ -49,13 +49,13 @@ class TrackerFallbackTest {
     val on = trackersFor(true)
     assertEquals(BOOTSTRAP_TRACKERS + FALLBACK_TRACKERS, on)
     assertEquals(BOOTSTRAP_TRACKERS.size + FALLBACK_TRACKERS.size, on.size)
-    assertEquals(10, on.size)
+    assertEquals(14, on.size)
   }
 
   @Test
   fun enabledPath_keepsBootstrapPrefixInOrder() {
     val on = trackersFor(true)
-    // 前 5 条必须原样、原序 —— 桌面是 `BOOTSTRAP_TRACKERS + FALLBACK_TRACKERS`，
+    // 前 7 条必须原样、原序 —— 桌面是 `BOOTSTRAP_TRACKERS + FALLBACK_TRACKERS`，
     // 顺序一致才能「只多不少」地覆盖既有发现面。
     assertEquals(BOOTSTRAP_TRACKERS, on.take(BOOTSTRAP_TRACKERS.size))
     assertTrue("追加部分必须整体接在基线之后", on.takeLast(FALLBACK_TRACKERS.size) == FALLBACK_TRACKERS)

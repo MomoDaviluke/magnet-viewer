@@ -112,7 +112,7 @@ fun extraTrackersNote(enabled: Boolean, result: TrackerPushResult): String =
   if (enabled) {
     "兜底 tracker 已开启：新增 ${result.urlsAdded} 条到 ${result.handlesTouched} 个任务"
   } else {
-    "兜底 tracker 已关闭：新任务只注入 5 条；已追加的条目不会移除（重启后回到基线）"
+    "兜底 tracker 已关闭：新任务只注入 7 条；已追加的条目不会移除（重启后回到基线）"
   }
 
 /** 会话未运行时的提示（与代理/限速的同款语义）。 */

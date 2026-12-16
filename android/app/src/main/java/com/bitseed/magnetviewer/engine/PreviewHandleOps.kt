@@ -239,7 +239,10 @@ class TorrentHandleOps(private val handle: TorrentHandle) : PreviewHandleOps, Tr
 
   override fun unsetUploadMode() = guarded("unsetUploadMode") { it.unsetFlags(TorrentFlags.UPLOAD_MODE) }
 
-  override fun setAutoManaged() = guarded("setAutoManaged") { it.setFlags(TorrentFlags.AUTO_MANAGED) }
+  override fun setAutoManaged() = guarded("setAutoManaged") {
+    it.setFlags(TorrentFlags.AUTO_MANAGED)
+    it.queuePositionTop()
+  }
 
   override fun unsetAutoManaged() = guarded("unsetAutoManaged") { it.unsetFlags(TorrentFlags.AUTO_MANAGED) }
 

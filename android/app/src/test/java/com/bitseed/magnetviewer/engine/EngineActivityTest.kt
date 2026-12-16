@@ -101,4 +101,38 @@ class EngineActivityTest {
       EngineHub.attach(before)
     }
   }
+
+  @Test
+  fun resolveEnginePhase_keepsForegroundServiceAliveDuringPureDownload() {
+    val phase =
+      resolveEnginePhase(
+        metaFetching = false,
+        schedulerActive = false,
+        schedulerReleased = false,
+        schedulerPaused = false,
+        progress = null,
+        anyDownloading = true,
+        anyMetaFetch = false,
+      )
+    assertEquals(PHASE_DOWNLOAD, phase)
+    assertTrue(EngineActivity(phase = phase).busy)
+    assertTrue(EngineActivity(phase = phase).transferActive)
+  }
+
+  @Test
+  fun resolveEnginePhase_keepsForegroundServiceAliveDuringBackgroundMetaFetch() {
+    val phase =
+      resolveEnginePhase(
+        metaFetching = false,
+        schedulerActive = false,
+        schedulerReleased = false,
+        schedulerPaused = false,
+        progress = null,
+        anyDownloading = false,
+        anyMetaFetch = true,
+      )
+    assertEquals(PHASE_META, phase)
+    assertTrue(EngineActivity(phase = phase).busy)
+    assertFalse(EngineActivity(phase = phase).transferActive)
+  }
 }

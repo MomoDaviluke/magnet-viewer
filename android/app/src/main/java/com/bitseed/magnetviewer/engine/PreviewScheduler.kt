@@ -155,8 +155,8 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
     if (target.index in 0 until prio.size) prio[target.index] = Priority.DEFAULT
     safe("begin.flags") { guarded.unsetUploadMode() }
     safe("begin.auto_managed") { guarded.setAutoManaged() }
-    safe("begin.resume") { guarded.resume() }
     safe("begin.prioritize") { guarded.prioritizeFiles(prio) }
+    safe("begin.resume") { guarded.resume() }
 
     // plan/11 R-3：只把**状态赋值区间**纳入锁内；下方的 requestTail()/tick() 在
     // **锁外**调用——tick 是非阻塞取锁，持锁调它会必然失败并**静默跳过**，
@@ -276,8 +276,8 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
       if (f.index in 0 until prio.size) prio[f.index] = Priority.DEFAULT
       safe("resume.flags") { h.unsetUploadMode() }
       safe("resume.auto_managed") { h.setAutoManaged() }
-      safe("resume.resume") { h.resume() }
       safe("resume.prioritize") { h.prioritizeFiles(prio) }
+      safe("resume.resume") { h.resume() }
       paused = false
       released = false
       scheduledTo = f.startPiece - 1

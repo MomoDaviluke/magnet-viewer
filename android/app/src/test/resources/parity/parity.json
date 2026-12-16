@@ -4,8 +4,10 @@
       {
         "expect": [
           "udp://exodus.desync.com:6969/announce",
+          "udp://open.demonii.com:1337/announce",
+          "udp://open.stealth.si:80/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://tracker.dler.org:6969/announce",
           "udp://tracker.opentrackr.org:1337/announce",
           "udp://tracker.torrent.eu.org:451/announce"
         ],
@@ -228,11 +230,13 @@
     "fallback_trackers": [
       {
         "expect": [
-          "http://open.tracker.cl:80/announce",
-          "http://tracker.openbittorrent.com:80/announce",
+          "http://tracker.dler.org:6969/announce",
+          "http://tracker.mywaifu.best:6969/announce",
           "http://tracker.opentrackr.org:1337/announce",
-          "https://tracker.opentrackr.org:443/announce",
-          "https://tracker.torrent.eu.org:443/announce"
+          "http://tracker.renfei.net:8080/announce",
+          "http://tracker2.dler.org:80/announce",
+          "https://tracker.dler.com/announce",
+          "https://tracker.opentrackr.org:443/announce"
         ],
         "input": {}
       }
@@ -553,7 +557,9 @@
         "expect": [
           "udp://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce"
         ],
@@ -566,14 +572,18 @@
         "expect": [
           "udp://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce",
           "http://tracker.opentrackr.org:1337/announce",
           "https://tracker.opentrackr.org:443/announce",
-          "http://open.tracker.cl:80/announce",
-          "http://tracker.openbittorrent.com:80/announce",
-          "https://tracker.torrent.eu.org:443/announce"
+          "http://tracker.dler.org:6969/announce",
+          "https://tracker.dler.com/announce",
+          "http://tracker.mywaifu.best:6969/announce",
+          "http://tracker.renfei.net:8080/announce",
+          "http://tracker2.dler.org:80/announce"
         ],
         "input": {
           "existing": [],
@@ -585,7 +595,9 @@
           "udp://custom.tracker.example:1337/announce",
           "udp://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce"
         ],
@@ -601,14 +613,18 @@
           "udp://custom.tracker.example:1337/announce",
           "udp://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce",
           "http://tracker.opentrackr.org:1337/announce",
           "https://tracker.opentrackr.org:443/announce",
-          "http://open.tracker.cl:80/announce",
-          "http://tracker.openbittorrent.com:80/announce",
-          "https://tracker.torrent.eu.org:443/announce"
+          "http://tracker.dler.org:6969/announce",
+          "https://tracker.dler.com/announce",
+          "http://tracker.mywaifu.best:6969/announce",
+          "http://tracker.renfei.net:8080/announce",
+          "http://tracker2.dler.org:80/announce"
         ],
         "input": {
           "existing": [
@@ -623,7 +639,9 @@
           "udp://tracker.opentrackr.org:1337/announce",
           "http://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce"
         ],
@@ -645,13 +663,17 @@
           "udp://tracker.opentrackr.org:1337/announce",
           "http://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce",
           "https://tracker.opentrackr.org:443/announce",
-          "http://open.tracker.cl:80/announce",
-          "http://tracker.openbittorrent.com:80/announce",
-          "https://tracker.torrent.eu.org:443/announce"
+          "http://tracker.dler.org:6969/announce",
+          "https://tracker.dler.com/announce",
+          "http://tracker.mywaifu.best:6969/announce",
+          "http://tracker.renfei.net:8080/announce",
+          "http://tracker2.dler.org:80/announce"
         ],
         "input": {
           "existing": [
@@ -670,14 +692,18 @@
           "udp://custom.tracker.example:1337/announce",
           "udp://tracker.opentrackr.org:1337/announce",
           "udp://open.tracker.cl:1337/announce",
-          "udp://tracker.openbittorrent.com:6969/announce",
+          "udp://open.stealth.si:80/announce",
+          "udp://tracker.dler.org:6969/announce",
+          "udp://open.demonii.com:1337/announce",
           "udp://exodus.desync.com:6969/announce",
           "udp://tracker.torrent.eu.org:451/announce",
           "http://tracker.opentrackr.org:1337/announce",
           "https://tracker.opentrackr.org:443/announce",
-          "http://open.tracker.cl:80/announce",
-          "http://tracker.openbittorrent.com:80/announce",
-          "https://tracker.torrent.eu.org:443/announce"
+          "http://tracker.dler.org:6969/announce",
+          "https://tracker.dler.com/announce",
+          "http://tracker.mywaifu.best:6969/announce",
+          "http://tracker.renfei.net:8080/announce",
+          "http://tracker2.dler.org:80/announce"
         ],
         "input": {
           "existing": [
@@ -2182,5 +2208,5 @@
     ]
   },
   "generated_by": "android/tools/gen_parity_fixtures.py",
-  "source_sha": "e8e85fb5480772912fd42eaba824406c3a9a6cf5"
+  "source_sha": "43f855c5c2090931b73c91cb68a2026927004171"
 }

@@ -128,6 +128,9 @@ object EngineTuning {
    * setter `SettingsPack.connectionsLimit()`，随基线设置一起下发，避免两处写同一个键）。
    */
   val ints: Map<String, Int> = linkedMapOf(
+    "in_enc_policy" to 1,
+    "out_enc_policy" to 1,
+    "allowed_enc_level" to 3,
     // 第一批
     "connection_speed" to CONNECTION_SPEED,
     "unchoke_slots_limit" to UNCHOKE_SLOTS_LIMIT,
@@ -156,6 +159,9 @@ object EngineTuning {
 
   /** `settings_pack.bool_types` 成员名 → 取值。 */
   val bools: Map<String, Boolean> = linkedMapOf(
+    "validate_https_trackers" to false,
+    "prefer_rc4" to true,
+    "listen_system_port_fallback" to true,
     "prioritize_partial_pieces" to PRIORITIZE_PARTIAL_PIECES,
     "dht_aggressive_lookups" to DHT_AGGRESSIVE_LOOKUPS,
     "piece_extent_affinity" to PIECE_EXTENT_AFFINITY,

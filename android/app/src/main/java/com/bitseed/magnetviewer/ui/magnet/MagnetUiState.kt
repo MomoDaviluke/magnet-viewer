@@ -87,6 +87,7 @@ data class MagnetUiState(
   val seekNote: String = "",
   /** 已保存（落盘）的设置。 */
   val settings: AppSettings = AppSettings(),
+  val networkNote: String = "",
   val settingsNote: String = "",
   /** 通知权限（API 33+ 运行时权限）：null = 未询问过。 */
   val notificationsGranted: Boolean? = null,

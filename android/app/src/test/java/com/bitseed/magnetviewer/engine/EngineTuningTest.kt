@@ -86,6 +86,9 @@ class EngineTuningTest {
     assertEquals(
       "键名必须与 BtEngine.intTypeOf 的映射一一对应（漏了会被记日志并跳过）",
       setOf(
+        "in_enc_policy",
+        "out_enc_policy",
+        "allowed_enc_level",
         "connection_speed",
         "unchoke_slots_limit",
         "num_optimistic_unchoke_slots",
@@ -112,6 +115,9 @@ class EngineTuningTest {
     assertEquals(
       "键名必须与 BtEngine.boolTypeOf 的映射一一对应",
       setOf(
+        "validate_https_trackers",
+        "prefer_rc4",
+        "listen_system_port_fallback",
         "prioritize_partial_pieces",
         "dht_aggressive_lookups",
         "piece_extent_affinity",

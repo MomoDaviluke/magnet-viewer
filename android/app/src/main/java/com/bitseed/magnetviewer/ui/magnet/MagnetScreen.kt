@@ -373,6 +373,7 @@ fun MagnetScreen(
             }
             entry<SettingsRoute> {
               val diag = buildString {
+                appendLine(state.networkNote)
                 if (state.restoreNote.isNotBlank()) append("启动：${state.restoreNote}\n")
                 if (state.persistNote.isNotBlank()) append("持久化：${state.persistNote}\n")
                 if (state.proxyNote != null) append("代理：${state.proxyNote}")
