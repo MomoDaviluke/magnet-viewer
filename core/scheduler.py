@@ -32,8 +32,8 @@ TAIL_RATIO = 0.0025          # 大文件按体积 0.25% 放大窗口（plan/07 �
 TAIL_ENTRY_BYTES = 2 * 1024 * 1024  # 开播门控的「尾部入口」= 文件最后 2MB
 TAIL_MAX_PIECES = 128        # 一次预约的尾部块数上限
 
-# moov 索引块在尾部的容器家族（FFmpeg mov 解封装器适用）
-TAIL_FIRST_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".mj2"}
+# 可能包含尾部 moov、Cues 或 idx1 索引的容器家族
+TAIL_FIRST_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".mj2", ".mkv", ".webm", ".avi"}
 
 
 def window_pieces(piece_length: int) -> int:
@@ -100,7 +100,7 @@ def tail_entry_pieces(file, piece_length: int) -> list[int]:
 def tail_piece_window(file, piece_length: int) -> list[int]:
     """计算需要优先补拉的尾部窗口（闭区间 piece 列表，升序）。
 
-    仅对 moov 在尾部的容器家族生效；返回空列表表示无需补拉。
+    仅对可能含尾部索引的容器家族生效；返回空列表表示无需补拉。
     窗口字节量走纯函数 ``tail_window_bytes``（plan/07 阶段 2 收敛，
     4.1GB 44MB → ≈10MB），再受 ``TAIL_MAX_PIECES`` 与文件实际块数夹取。
     """

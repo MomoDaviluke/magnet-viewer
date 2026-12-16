@@ -8,7 +8,10 @@ import com.bitseed.magnetviewer.core.states.STATE_DOWNLOADING
 import com.bitseed.magnetviewer.core.states.STATE_PAUSED
 import com.bitseed.magnetviewer.data.FileExport
 import com.bitseed.magnetviewer.engine.BtEngine
-import com.bitseed.magnetviewer.engine.PREVIEW_GATE_CONTIG_BYTES
+import com.bitseed.magnetviewer.engine.PROBE_BYTES
+import com.bitseed.magnetviewer.engine.adaptiveGateContigBytes
+import com.bitseed.magnetviewer.engine.hasFastStartMoov
+import com.bitseed.magnetviewer.engine.gateReady
 import com.bitseed.magnetviewer.engine.PREVIEW_GATE_TIMEOUT_MS
 import com.bitseed.magnetviewer.engine.PollStatus
 import com.bitseed.magnetviewer.engine.previewGateFailedStatus
@@ -16,7 +19,6 @@ import com.bitseed.magnetviewer.engine.previewGateTimeoutNote
 import com.bitseed.magnetviewer.stream.StreamServer
 import java.io.File
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -86,14 +89,18 @@ internal class PreviewController(
             bufferText = "",
             streamUrl = "",
             errorText = null,
-            previewPaused = false,
+            cachePaused = false,
+            playerPaused = false,
+            bufferedSegments = emptyList(),
+            gateProgress = 0f,
+            seekSeq = 0,
             seekFraction = 0f,
             seekByte = 0L,
             seekNote = "",
           )
         }
         onStartService()
-        val url =
+        val (srv, url) =
           engineMutex.withLock {
             val ok = withContext(Dispatchers.IO) { engine.beginPreview(file) }
             if (!ok) {
@@ -107,21 +114,35 @@ internal class PreviewController(
               return@launch
             }
             val srv = ensureServerForRoot(root)
-            srv.urlFor(file.path)
+            srv to srv.urlFor(file.path)
           }
 
-        // 开播门控（C22 对齐桌面）：头部连续前缀 ≥ min(1MB, 文件大小) + 尾部入口块就绪
-        val ready =
-          withContext(Dispatchers.IO) {
-            val gateContigMin = minOf(PREVIEW_GATE_CONTIG_BYTES, file.size)
-            val deadline = System.currentTimeMillis() + PREVIEW_GATE_TIMEOUT_MS
-            while (isActive && System.currentTimeMillis() < deadline) {
+        val ready = withContext(Dispatchers.IO) {
+          val threshold = adaptiveGateContigBytes(file.size)
+          var fastStart: Boolean? = if (file.ext in setOf(".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".mj2")) null else false
+          var remaining = PREVIEW_GATE_TIMEOUT_MS
+          while (isActive && remaining > 0) {
+            if (!engine.cachePaused()) {
               engine.previewTick()
-              if (engine.bufferedBytes() >= gateContigMin && engine.tailEntryReady()) return@withContext true
-              delay(300)
+              val bytes = engine.bufferedBytes()
+              if (fastStart == null && bytes >= PROBE_BYTES) {
+                fastStart = runCatching {
+                  val path = srv.resolvePath(java.net.URI(url).rawPath) ?: return@runCatching false
+                  val head = ByteArray(PROBE_BYTES)
+                  java.io.DataInputStream(File(path).inputStream()).use { it.readFully(head) }
+                  hasFastStartMoov(head)
+                }.getOrDefault(false)
+              }
+              currentCoroutineContext().ensureActive()
+              if (gateReady(bytes, threshold, fastStart == true, engine::tailEntryReady)) return@withContext true
+              val progress = bytes.toFloat() / threshold.coerceAtLeast(1)
+              state.update { it.copy(gateProgress = progress.coerceIn(0f, 0.99f)) }
+              remaining -= 300
             }
-            false
+            delay(300)
           }
+          false
+        }
         if (!currentCoroutineContext().isActive) return@launch
         if (!ready) {
           val peers = withContext(Dispatchers.IO) { runCatching { engine.pollStatus() }.getOrNull()?.peers ?: 0 }
@@ -160,6 +181,29 @@ internal class PreviewController(
     }
   }
 
+  fun togglePlayback() {
+    state.update { it.togglePlayerPause() }
+  }
+
+  suspend fun onStreamRecover() = engineMutex.withLock {
+    if (state.value.streamUrl.isNotEmpty() && !engine.cachePaused()) {
+      withContext(Dispatchers.IO) { engine.rearmPreview() }
+    }
+  }
+
+  fun previewScrub(fraction: Float) {
+    val url = state.value.streamUrl
+    scope.launch {
+      engineMutex.withLock {
+        if (url.isEmpty() || state.value.streamUrl != url || engine.cachePaused()) return@launch
+        withContext(Dispatchers.IO) {
+          val size = engine.previewFileSize()
+          if (size > 0) engine.previewScrub(byteTarget(size, fraction))
+        }
+      }
+    }
+  }
+
   /** 暂停预览（冻结：缓冲读数不动；「继续」原地恢复）。 */
   fun pausePreview() {
     if (state.value.previewIndex < 0) {
@@ -173,7 +217,7 @@ internal class PreviewController(
         }
       state.update {
         it.copy(
-          previewPaused = ok,
+          cachePaused = ok,
           cacheMode = mode,
           statusText =
             if (ok) "预览已暂停（hold 语义：deadline 已清 / 优先级 0 / pause；缓冲冻结）"
@@ -193,7 +237,7 @@ internal class PreviewController(
         }
       state.update {
         it.copy(
-          previewPaused = if (ok) false else it.previewPaused,
+          cachePaused = if (ok) false else it.cachePaused,
           statusText = if (ok) "预览已恢复（缓冲继续增长）" else "继续失败：没有可恢复的预览任务或句柄已失效",
         )
       }
@@ -208,13 +252,15 @@ internal class PreviewController(
     state.update {
       it.copy(
         previewIndex = -1,
+        playerPaused = false,
+        bufferedSegments = emptyList(),
         previewFailed = false,
         previewTitle = "",
         previewNote = "",
         bufferPercent = 0f,
         bufferText = "",
         streamUrl = "",
-        previewPaused = false,
+        cachePaused = false,
         seekFraction = 0f,
         seekNote = "",
         cacheMode = mode,
@@ -252,28 +298,18 @@ internal class PreviewController(
   }
 
   /** 拖动结束：比例 → 字节偏移，交给引擎 `previewSeek(byteOffset)`。 */
-  fun previewSeek(fraction: Float) {
-    val f = fraction.coerceIn(0f, 1f)
+  fun previewSeek(fraction: Float, positionMs: Long) {
+    val url = state.value.streamUrl
     scope.launch {
-      val size = withContext(Dispatchers.IO) { engine.previewFileSize() }
-      if (size <= 0L) {
-        state.update { it.copy(seekNote = "文件大小未知（尚未开始预览），忽略本次跳转") }
-        return@launch
-      }
-      val target = (size.toDouble() * f).toLong().coerceIn(0L, maxOf(0L, size - 1L))
-      val paused = state.value.previewPaused
-      withContext(Dispatchers.IO) { engine.previewSeek(target) }
-      val pct = (f * 100f).roundToInt()
-      log("seek：比例=$f → 字节 $target / $size（暂停中=$paused）")
-      state.update {
-        it.copy(
-          seekFraction = f,
-          seekByte = target,
-          seekSeq = it.seekSeq + 1,
-          seekNote =
-            if (paused) "已请求 $pct%（第 $target 字节）；预览暂停中，引擎已忽略，继续后可再拖"
-            else "已跳转 $pct%（第 $target 字节），正在重排分块窗口",
-        )
+      engineMutex.withLock {
+        if (url.isEmpty() || state.value.streamUrl != url) return@launch
+        val size = engine.previewFileSize()
+        if (size <= 0) return@launch
+        val target = byteTarget(size, fraction)
+        withContext(Dispatchers.IO) { engine.previewSeek(target) }
+        if (state.value.streamUrl == url) state.update {
+          it.copy(seekFraction = fraction, seekByte = target, seekSeq = it.seekSeq + 1, seekMs = positionMs)
+        }
       }
     }
   }
@@ -291,6 +327,8 @@ internal class PreviewController(
     val buffered: Long,
     val size: Long,
     val mode: String,
+    val segments: List<Pair<Float, Float>>,
+    val cachePaused: Boolean,
   )
 
   /**
@@ -298,7 +336,8 @@ internal class PreviewController(
    * 仅当整个会话已停止（`sessionStopped`）返回 `true` 终止全局轮询；单任务句柄失效不杀其他任务轮询。
    */
   suspend fun pollTick(): Boolean {
-    val previewing = state.value.previewIndex >= 0
+    val index = state.value.previewIndex
+    val previewing = index >= 0
     val reading =
       withContext(Dispatchers.IO) {
         if (previewing) engine.previewTick()
@@ -308,20 +347,25 @@ internal class PreviewController(
           buffered = engine.bufferedBytes(),
           size = engine.previewFileSize(),
           mode = engine.previewCacheMode(),
+          segments = if (previewing) engine.bufferedSegments() else emptyList(),
+          cachePaused = previewing && engine.cachePaused(),
         )
       }
     val status = reading.status
     val line = status.line
     state.update { cur ->
+      if (cur.previewIndex != index) return@update cur
       val previewText =
-        if (cur.previewIndex >= 0) {
+        if (cur.previewIndex >= 0 && cur.playerPaused && !reading.cachePaused) {
+          pausedBufferLabel(reading.percent.toFloat(), status.downloadRateKbps)
+        } else if (cur.previewIndex >= 0) {
           String.format(
             Locale.ROOT,
             "缓冲 %.1f%%（%s / %s）%s",
             reading.percent * 100.0,
             humanSize(reading.buffered),
             humanSize(reading.size),
-            if (cur.previewPaused) " · 已暂停（hold）" else "",
+            if (reading.cachePaused) " · 已暂停缓存" else "",
           )
         } else {
           cur.bufferText
@@ -336,6 +380,10 @@ internal class PreviewController(
         statusText = statusText,
         bufferPercent = reading.percent.toFloat(),
         bufferText = previewText,
+        cachePaused = reading.cachePaused,
+        downloadRateKbps = status.downloadRateKbps,
+        peerCount = status.peers,
+        bufferedSegments = reading.segments,
         cacheMode = reading.mode,
       )
     }

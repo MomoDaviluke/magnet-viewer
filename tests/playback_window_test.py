@@ -411,12 +411,12 @@ def section_entry(ck):
              and eff2.get(f2.end_piece) <= max(m for _, m in head2),
              "入口不再排在头窗之后（阶段 2.5 提前，旧「尾窗排后」契约更新）")
 
-    # 非 moov 尾部家族（.mkv）无入口 → 恒就绪（不需要尾部即可开播）
-    s3, h3, f3 = mkf(4 * MB, 8 * 1024 * MB, path="movie/big.mkv")
-    s3.begin(h3, f3)
-    ck.check(s3._entry_pieces == [] and s3._tail_pieces == [],
-             ".mkv 无尾窗/无入口（tail_piece_window 家族门禁不变）")
-    ck.check(s3.tail_entry_ready() is True, ".mkv 入口恒就绪（不阻塞开播）")
+    for ext in (".mkv", ".webm", ".avi", ".ts"):
+        s3, h3, f3 = mkf(4 * MB, 8 * 1024 * MB, path="movie/big" + ext)
+        s3.begin(h3, f3)
+        indexed = ext != ".ts"
+        ck.check(bool(s3._entry_pieces and s3._tail_pieces) == indexed, ext + " 尾窗与入口")
+        ck.check(s3.tail_entry_ready() != indexed, ext + " 尾部入口门控")
 
     # 小块场景：16KB 块入口 = 最后 2MB = 128 块（与尾窗判定口径一致）
     s4, h4, f4 = mkf(16 * 1024, 100 * MB)

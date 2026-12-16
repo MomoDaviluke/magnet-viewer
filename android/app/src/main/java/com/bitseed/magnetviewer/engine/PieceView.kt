@@ -169,6 +169,10 @@ class PieceView(private val probe: PieceProbe, val npieces: Int) : IncrementalAv
    */
   fun have(piece: Int): Boolean = probe.have(piece)
 
+  /** 仅读实时探针，绝不触发基线物化。 */
+  fun bufferedSegments(first: Int = 0, last: Int = npieces - 1): List<Pair<Float, Float>> =
+    sampleSegments(first, minOf(last, npieces - 1), probe::have)
+
   /** 用基线位图求 `[start, end)` 内的连续前缀末端（免费下限，内存查表）。 */
   private fun baselineRunLocked(start: Int, end: Int): Int {
     val bits = baseline ?: return start
@@ -224,5 +228,24 @@ class PieceView(private val probe: PieceProbe, val npieces: Int) : IncrementalAv
     if (p1 < p0) return true
     val contig = contiguousFrom(p0, p1 + 1) ?: return null
     return contig > p1
+  }
+}
+
+/** 与桌面 buffered_runs 同步，每次至多 256 次探测，段尾取最后确认的块。 */
+internal fun sampleSegments(first: Int, last: Int, have: (Int) -> Boolean): List<Pair<Float, Float>> {
+  if (first < 0 || last < first) return emptyList()
+  val count = last.toLong() - first + 1
+  val step = (count + 255) / 256
+  return buildList {
+    var start = -1L
+    for (i in 0L until count step step) {
+      if (have(first + i.toInt())) {
+        if (start < 0) start = i
+      } else if (start >= 0) {
+        add(start.toFloat() / count to (i - step + 1).toFloat() / count)
+        start = -1
+      }
+    }
+    if (start >= 0) add(start.toFloat() / count to 1f)
   }
 }

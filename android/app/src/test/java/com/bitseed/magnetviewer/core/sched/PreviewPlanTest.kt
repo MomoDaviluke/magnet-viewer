@@ -87,10 +87,12 @@ class PreviewPlanTest {
   // ------------------------------------------------------------ tail_piece_window
 
   @Test
-  fun tailPieceWindow_onlyForMoovTailFamilies() {
+  fun tailPieceWindow_onlyForIndexedFamilies() {
     assertEquals((12..19).toList(), tailPieceWindow(file(5 * MB, 262144, ".mp4"), 262144))
-    assertEquals(emptyList<Int>(), tailPieceWindow(file(5 * MB, 262144, ".mkv"), 262144))
-    assertEquals(emptyList<Int>(), tailPieceWindow(file(5 * MB, 262144, ".webm"), 262144))
+    for (ext in listOf(".mkv", ".webm", ".avi")) {
+      assertEquals((12..19).toList(), tailPieceWindow(file(5 * MB, 262144, ext), 262144))
+    }
+    assertEquals(emptyList<Int>(), tailPieceWindow(file(5 * MB, 262144, ".ts"), 262144))
     val large = tailPieceWindow(file(4_100_000_000L, 262144, ".mp4"), 262144)
     assertEquals(40, large.size) // 10.25MB / 256KB
     assertEquals(15640, large.last())

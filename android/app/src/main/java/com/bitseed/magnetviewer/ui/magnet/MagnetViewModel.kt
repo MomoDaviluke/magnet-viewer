@@ -345,7 +345,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
         bufferPercent = 0f,
         bufferText = "",
         streamUrl = "",
-        previewPaused = false,
+        cachePaused = false,
         seekFraction = 0f,
         seekByte = 0L,
         seekNote = "",
@@ -637,7 +637,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
                 previewTitle = "",
                 streamUrl = "",
                 previewNote = "",
-                previewPaused = false,
+                cachePaused = false,
               )
             } else {
               st
@@ -706,7 +706,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
               previewTitle = "",
               streamUrl = "",
               previewNote = "",
-              previewPaused = false,
+              cachePaused = false,
               previewFailed = false,
             )
           } else {
@@ -779,7 +779,11 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   fun pausePreview() = previewController.pausePreview()
   fun resumePreview() = previewController.resumePreview()
   fun stopPreview() = previewController.stopPreview()
-  fun previewSeek(fraction: Float) = previewController.previewSeek(fraction)
+  fun togglePlayback() = previewController.togglePlayback()
+  fun previewScrub(fraction: Float) = previewController.previewScrub(fraction)
+  suspend fun onStreamRecover() = previewController.onStreamRecover()
+
+  fun previewSeek(fraction: Float, positionMs: Long) = previewController.previewSeek(fraction, positionMs)
   fun openCurrentInExternalPlayer() = previewController.openCurrentInExternalPlayer()
 
   fun openGallery(fileIndex: Int) = galleryController.openGallery(fileIndex)

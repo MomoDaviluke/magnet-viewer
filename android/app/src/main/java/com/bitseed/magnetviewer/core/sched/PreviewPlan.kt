@@ -32,8 +32,8 @@ const val TAIL_ENTRY_BYTES: Long = 2L * 1024 * 1024
 /** 一次预约的尾部块数上限。 */
 const val TAIL_MAX_PIECES: Int = 128
 
-/** moov 索引块在尾部的容器家族（FFmpeg mov 解封装器适用）。 */
-val TAIL_FIRST_EXTS: Set<String> = setOf(".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".mj2")
+/** 可能包含尾部 moov、Cues 或 idx1 索引的容器家族。 */
+val TAIL_FIRST_EXTS: Set<String> = setOf(".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".mj2", ".mkv", ".webm", ".avi")
 
 /** 向上取整的整除（a >= 0, b > 0）。 */
 internal fun ceilDiv(a: Long, b: Long): Long = if (b <= 0) 0L else (a + b - 1) / b
@@ -75,7 +75,7 @@ fun tailEntryPieces(file: TorrentFile?, pieceLength: Int): List<Int> {
 }
 
 /**
- * 需要优先补拉的尾部窗口（闭区间 piece 列表，升序）；仅对 moov 在尾部的容器家族生效。
+ * 需要优先补拉的尾部窗口（闭区间 piece 列表，升序）；仅对可能含尾部索引的容器家族生效。
  */
 fun tailPieceWindow(file: TorrentFile, pieceLength: Int): List<Int> {
   if (file.ext !in TAIL_FIRST_EXTS || file.size <= 0 || pieceLength <= 0) return emptyList()

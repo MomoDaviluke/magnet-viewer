@@ -269,6 +269,7 @@ def _build_tail_window_bytes() -> list:
 
 def _build_tail_entry_pieces() -> list:
     combos = [(SIZE_SMALL, 262144, ".mp4"), (SIZE_SMALL, 262144, ".mkv"),
+              (SIZE_SMALL, 262144, ".webm"), (SIZE_SMALL, 262144, ".avi"), (SIZE_SMALL, 262144, ".ts"),
               (SIZE_SMALL, 4194304, ".mp4"), (SIZE_SMALL, 4194304, ".mkv"),
               (SIZE_LARGE, 262144, ".mp4"), (SIZE_LARGE, 262144, ".mkv"),
               (SIZE_LARGE, 4194304, ".mp4"), (SIZE_LARGE, 4194304, ".mkv")]
@@ -286,6 +287,7 @@ def _build_tail_entry_pieces() -> list:
 
 def _build_tail_piece_window() -> list:
     combos = [(SIZE_SMALL, 262144, ".mp4"), (SIZE_SMALL, 262144, ".mkv"),
+              (SIZE_SMALL, 262144, ".webm"), (SIZE_SMALL, 262144, ".avi"), (SIZE_SMALL, 262144, ".ts"),
               (SIZE_SMALL, 4194304, ".mp4"), (SIZE_SMALL, 4194304, ".mkv"),
               (SIZE_LARGE, 262144, ".mp4"), (SIZE_LARGE, 262144, ".mkv"),
               (SIZE_LARGE, 4194304, ".mp4"), (SIZE_LARGE, 4194304, ".mkv")]

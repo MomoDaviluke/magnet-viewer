@@ -68,7 +68,12 @@ data class MagnetUiState(
   val bufferText: String = "",
   val streamUrl: String = "",
   /** 预览是否处于「暂停（冻结）」态（hold 语义；缓冲读数应当不动）。 */
-  val previewPaused: Boolean = false,
+  val cachePaused: Boolean = false,
+  val playerPaused: Boolean = false,
+  val gateProgress: Float = 0f,
+  val bufferedSegments: List<Pair<Float, Float>> = emptyList(),
+  val downloadRateKbps: Int = 0,
+  val peerCount: Int = 0,
   /**
    * **预览是否失败**（D-01，字段名固定：UI 代理按这个名字渲染「重试」按钮）。
    *
@@ -84,6 +89,7 @@ data class MagnetUiState(
   val seekByte: Long = 0L,
   /** seek 请求序号（每次 +1，播放器据此触发一次真实 seek）。 */
   val seekSeq: Int = 0,
+  val seekMs: Long = 0,
   val seekNote: String = "",
   /** 已保存（落盘）的设置。 */
   val settings: AppSettings = AppSettings(),

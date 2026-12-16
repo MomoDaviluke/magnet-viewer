@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.exoplayer.ExoPlayer
 import com.bitseed.magnetviewer.theme.AppIcons
 import com.bitseed.magnetviewer.theme.LocalPal
 import com.bitseed.magnetviewer.theme.LocalShapes
@@ -53,20 +52,14 @@ import com.bitseed.magnetviewer.ui.components.TintedIconBadge
 @Composable
 fun TaskDetailPage(
   state: MagnetUiState,
-  exoPlayer: ExoPlayer,
+  stream: StreamSession,
+  controls: PlaybackActions,
   landscape: Boolean,
-  playbackSpeed: Float,
-  onCycleSpeed: () -> Unit,
   onBack: () -> Unit,
   onPreview: (Int) -> Unit,
   onOpenGallery: (Int) -> Unit,
-  onPausePreview: () -> Unit,
-  onResumePreview: () -> Unit,
-  onStopPreview: () -> Unit,
-  onSeek: (Float) -> Unit,
   onRetryPreview: () -> Unit,
   onEnterFullscreen: () -> Unit,
-  onOpenExternalPlayer: () -> Unit,
   onToggleFileSelect: (String) -> Unit,
   onSelectAllFiles: () -> Unit,
   onSelectVideoFiles: () -> Unit,
@@ -181,26 +174,7 @@ fun TaskDetailPage(
 
       if (state.previewIndex >= 0 && !landscape) {
         item(key = "detail-player") {
-          PreviewPane(
-            player = exoPlayer,
-            streamUrl = state.streamUrl,
-            title = state.previewTitle,
-            note = state.previewNote,
-            bufferText = state.bufferText,
-            bufferPercent = state.bufferPercent,
-            paused = state.previewPaused,
-            cacheMode = state.cacheMode,
-            playbackSpeed = playbackSpeed,
-            seekFraction = state.seekFraction,
-            seekNote = state.seekNote,
-            onCycleSpeed = onCycleSpeed,
-            onSeek = onSeek,
-            onPause = onPausePreview,
-            onResume = onResumePreview,
-            onStop = onStopPreview,
-            onEnterFullscreen = onEnterFullscreen,
-            onOpenExternal = onOpenExternalPlayer,
-          )
+          PreviewPane(stream, state, controls, onEnterFullscreen)
         }
       }
 
@@ -239,12 +213,12 @@ fun TaskDetailPage(
             item = file,
             checked = file.path in state.selectedFilePaths,
             playing = file.index == state.previewIndex,
-            paused = state.previewPaused,
+            paused = state.playerPaused,
             onToggleCheck = { onToggleFileSelect(file.path) },
             onClick = { if (file.isImage) onOpenGallery(file.index) else if (file.isVideo) onPreview(file.index) },
-            onPause = onPausePreview,
-            onResume = onResumePreview,
-            onStop = onStopPreview,
+            onPause = controls.toggle,
+            onResume = controls.toggle,
+            onStop = controls.stop,
             onExport = { onExportFile(file.index) },
             onShare = { onShareFile(file.index) },
           )

@@ -59,7 +59,7 @@ internal class GalleryController(
           streamUrl = "",
           bufferText = "",
           bufferPercent = 0f,
-          previewPaused = false,
+          cachePaused = false,
         )
       }
       log("进画廊：已停掉视频预览（同一时刻只允许一个预览目标）")

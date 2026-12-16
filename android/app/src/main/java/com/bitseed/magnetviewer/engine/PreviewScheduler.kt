@@ -502,6 +502,13 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
   @Volatile
   private var view: PieceView? = null
 
+  fun bufferedSegments(): List<Pair<Float, Float>> {
+    val f = file ?: return emptyList()
+    val h = usable(handle, "segments") ?: return emptyList()
+    val probe = h.pieceProbe() ?: return emptyList()
+    return PieceView(probe, h.numPieces()).bufferedSegments(f.startPiece, f.endPiece)
+  }
+
   internal fun snapshot(): PieceAvailability? {
     val h = usable(handle, "snapshot") ?: return null
     val probe = h.pieceProbe() ?: return h.availability()

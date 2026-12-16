@@ -1360,6 +1360,72 @@
       },
       {
         "expect": [
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "input": {
+          "file": {
+            "end_piece": 19,
+            "ext": ".webm",
+            "offset": 0,
+            "size": 5242880,
+            "start_piece": 0
+          },
+          "piece_length": 262144
+        }
+      },
+      {
+        "expect": [
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "input": {
+          "file": {
+            "end_piece": 19,
+            "ext": ".avi",
+            "offset": 0,
+            "size": 5242880,
+            "start_piece": 0
+          },
+          "piece_length": 262144
+        }
+      },
+      {
+        "expect": [
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "input": {
+          "file": {
+            "end_piece": 19,
+            "ext": ".ts",
+            "offset": 0,
+            "size": 5242880,
+            "start_piece": 0
+          },
+          "piece_length": 262144
+        }
+      },
+      {
+        "expect": [
           1
         ],
         "input": {
@@ -1563,11 +1629,77 @@
         }
       },
       {
-        "expect": [],
+        "expect": [
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
         "input": {
           "file": {
             "end_piece": 19,
             "ext": ".mkv",
+            "offset": 0,
+            "size": 5242880,
+            "start_piece": 0
+          },
+          "piece_length": 262144
+        }
+      },
+      {
+        "expect": [
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "input": {
+          "file": {
+            "end_piece": 19,
+            "ext": ".webm",
+            "offset": 0,
+            "size": 5242880,
+            "start_piece": 0
+          },
+          "piece_length": 262144
+        }
+      },
+      {
+        "expect": [
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "input": {
+          "file": {
+            "end_piece": 19,
+            "ext": ".avi",
+            "offset": 0,
+            "size": 5242880,
+            "start_piece": 0
+          },
+          "piece_length": 262144
+        }
+      },
+      {
+        "expect": [],
+        "input": {
+          "file": {
+            "end_piece": 19,
+            "ext": ".ts",
             "offset": 0,
             "size": 5242880,
             "start_piece": 0
@@ -1591,7 +1723,9 @@
         }
       },
       {
-        "expect": [],
+        "expect": [
+          1
+        ],
         "input": {
           "file": {
             "end_piece": 1,
@@ -1658,7 +1792,48 @@
         }
       },
       {
-        "expect": [],
+        "expect": [
+          15601,
+          15602,
+          15603,
+          15604,
+          15605,
+          15606,
+          15607,
+          15608,
+          15609,
+          15610,
+          15611,
+          15612,
+          15613,
+          15614,
+          15615,
+          15616,
+          15617,
+          15618,
+          15619,
+          15620,
+          15621,
+          15622,
+          15623,
+          15624,
+          15625,
+          15626,
+          15627,
+          15628,
+          15629,
+          15630,
+          15631,
+          15632,
+          15633,
+          15634,
+          15635,
+          15636,
+          15637,
+          15638,
+          15639,
+          15640
+        ],
         "input": {
           "file": {
             "end_piece": 15640,
@@ -1688,7 +1863,11 @@
         }
       },
       {
-        "expect": [],
+        "expect": [
+          975,
+          976,
+          977
+        ],
         "input": {
           "file": {
             "end_piece": 977,
@@ -2208,5 +2387,5 @@
     ]
   },
   "generated_by": "android/tools/gen_parity_fixtures.py",
-  "source_sha": "43f855c5c2090931b73c91cb68a2026927004171"
+  "source_sha": "46983dc63149c6131374c10de4302cd4487cffe1"
 }

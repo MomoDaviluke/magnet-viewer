@@ -117,6 +117,7 @@ data class RestoreReport(
  * 一次轮询的状态快照（宿主只碰普通类型）。句柄/会话失效时由宿主停止轮询并显示 [error]。
  */
 data class PollStatus(
+  val downloadRateKbps: Int = 0,
   val line: String = "",
   /** 当前 peer 数（开播门控超时时用它区分「源较慢」与「可能无做种」，见 previewGateTimeoutNote）。 */
   val peers: Int = 0,
@@ -2888,6 +2889,14 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   fun bufferedBytes(): Long = scheduler.contiguousProgress()
 
+  fun bufferedSegments(): List<Pair<Float, Float>> = scheduler.bufferedSegments()
+
+  fun cachePaused(): Boolean = scheduler.paused
+
+  fun previewScrub(byteOffset: Long) {
+    if (scheduler.active && !scheduler.paused) scheduler.requestRange(byteOffset, byteOffset + 2L * 1024 * 1024)
+  }
+
   fun previewFileSize(): Long = previewFile?.size ?: 0L
 
   /**
@@ -3394,6 +3403,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
         PollStatus(
           line = "peer ${r.reading.peers} / seed ${r.reading.seeds} · ${r.reading.downloadRateKbps} KB/s",
           peers = r.reading.peers,
+          downloadRateKbps = r.reading.downloadRateKbps,
         )
       is HandleReadResult.Invalid -> {
         log("轮询：句柄失效（isValid=false）→ 停止轮询并报错")

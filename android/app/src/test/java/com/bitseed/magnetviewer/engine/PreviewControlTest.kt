@@ -268,6 +268,21 @@ class PreviewControlTest {
   // ------------------------------------------------------------ seek：先 clear 再重建
 
   @Test
+  fun scrubOnlyAddsDeadlinesAndDoesNotMovePlaybackAnchor() {
+    val h = FakeHandleOps()
+    val scheduler = PreviewScheduler()
+    scheduler.begin(h, file().copy(size = 500L * PIECE_LENGTH, endPiece = 499))
+    h.calls.clear()
+    scheduler.requestRange(250L * PIECE_LENGTH, 250L * PIECE_LENGTH + 2L * 1024 * 1024)
+    assertTrue(h.calls.any { it.startsWith("setPieceDeadline(250,") })
+    assertFalse("clearPieceDeadlines" in h.calls)
+    h.calls.clear()
+    scheduler.rearm()
+    assertTrue(h.calls.any { it.startsWith("setPieceDeadline(0,") })
+    assertFalse(h.calls.any { it.startsWith("setPieceDeadline(250,") })
+  }
+
+  @Test
   fun seek_clearsPreviousDeadlines_beforeRebuildingWindow() {
     val ops = FakeHandleOps()
     val sched = PreviewScheduler()

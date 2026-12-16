@@ -225,15 +225,19 @@ fun MagnetScreen(
   }
 
   // 顶层共享 ExoPlayer：跨竖屏/横屏/画廊存活，绝不因切换路由误杀播放器
-  val exoPlayer = rememberStreamExoPlayer(
-    streamUrl = state.streamUrl,
-    previewIndex = state.previewIndex,
-    previewPaused = state.previewPaused,
-    seekSeq = state.seekSeq,
-    seekFraction = state.seekFraction,
-    playbackSpeed = playbackSpeed,
-    onPausePreview = viewModel::pausePreview,
-    onResumePreview = viewModel::resumePreview,
+  val stream = rememberStreamExoPlayer(state, playbackSpeed, viewModel::onStreamRecover)
+  val controls = PlaybackActions(
+    toggle = viewModel::togglePlayback,
+    pauseCache = viewModel::pausePreview,
+    resumeCache = viewModel::resumePreview,
+    stop = viewModel::stopPreview,
+    seek = viewModel::previewSeek,
+    scrub = viewModel::previewScrub,
+    external = viewModel::openCurrentInExternalPlayer,
+    cycleSpeed = {
+      val idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed)
+      playbackSpeed = PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.size]
+    },
   )
 
   // 重力感应横竖屏 + 沉浸系统栏
@@ -392,26 +396,17 @@ fun MagnetScreen(
             entry<TaskDetailRoute> {
               TaskDetailPage(
                 state = state,
-                exoPlayer = exoPlayer,
+                stream = stream,
+                controls = controls,
                 landscape = landscape,
-                playbackSpeed = playbackSpeed,
-                onCycleSpeed = {
-                  val idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed)
-                  playbackSpeed = PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.size]
-                },
                 onBack = { popCurrentRoute() },
                 onPreview = viewModel::preview,
                 onOpenGallery = { idx ->
                   viewModel.openGallery(idx)
                   pushRoute(GalleryRoute)
                 },
-                onPausePreview = viewModel::pausePreview,
-                onResumePreview = viewModel::resumePreview,
-                onStopPreview = viewModel::stopPreview,
-                onSeek = viewModel::previewSeek,
                 onRetryPreview = viewModel::retryPreview,
                 onEnterFullscreen = { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
-                onOpenExternalPlayer = viewModel::openCurrentInExternalPlayer,
                 onToggleFileSelect = viewModel::toggleFileSelection,
                 onSelectAllFiles = viewModel::selectAllFiles,
                 onSelectVideoFiles = viewModel::selectVideoFiles,
@@ -440,24 +435,7 @@ fun MagnetScreen(
 
       if (inFullscreen) {
         BackHandler { exitFullscreen() }
-        FullscreenPlayer(
-          player = exoPlayer,
-          streamUrl = state.streamUrl,
-          title = state.previewTitle,
-          note = state.previewNote,
-          bufferText = state.bufferText,
-          paused = state.previewPaused,
-          playbackSpeed = playbackSpeed,
-          onCycleSpeed = {
-            val idx = PLAYBACK_SPEEDS.indexOf(playbackSpeed)
-            playbackSpeed = PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.size]
-          },
-          onOpenExternal = viewModel::openCurrentInExternalPlayer,
-          onExit = exitFullscreen,
-          onPause = viewModel::pausePreview,
-          onResume = viewModel::resumePreview,
-          onStop = viewModel::stopPreview,
-        )
+        FullscreenPlayer(stream, state, controls, exitFullscreen)
       }
 
       // 最顶层 SnackbarHost：高于全屏播放器与画廊层，保证外部播放器/导出/分享反馈永远可见

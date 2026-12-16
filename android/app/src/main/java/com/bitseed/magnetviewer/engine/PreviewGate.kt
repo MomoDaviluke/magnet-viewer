@@ -14,11 +14,11 @@ package com.bitseed.magnetviewer.engine
  *
  * 旧值 30s 的注释声称「与桌面 main_window 的等待口径一致」已过时（桌面现为 60s）：
  * 安卓更早放弃 → 慢链路上失败率升高。判据同步对齐桌面 `stream_host.py:256-258`：
- * 连续前缀 ≥ `min(1MB, 文件大小)`（不再 `> 0` 就放行）+ 尾部入口就绪。
+ * Android 按文件大小调整连续前缀，已确认 faststart 可跳过尾部入口等待。
  */
 const val PREVIEW_GATE_TIMEOUT_MS: Long = 60_000L
 
-/** 开播门控的「头部连续前缀」就绪阈值（字节上限；实际取 `min(此值, 文件大小)`，对齐桌面 stream_host.py:257）。 */
+/** 开播门控的「头部连续前缀」基础阈值（大文件翻倍）。 */
 const val PREVIEW_GATE_CONTIG_BYTES: Long = 1024L * 1024L
 
 /**
@@ -35,3 +35,34 @@ fun previewGateTimeoutNote(peers: Int, timeoutSeconds: Int = (PREVIEW_GATE_TIMEO
 
 /** 门控超时后的状态行文案（**不得**再写「预览中」）。 */
 fun previewGateFailedStatus(peers: Int): String = "预览未开始：" + previewGateTimeoutNote(peers) + "，可点「重试」再试一次"
+
+internal const val PROBE_BYTES = 256 * 1024
+
+internal fun adaptiveGateContigBytes(fileSize: Long): Long =
+  minOf(fileSize.coerceAtLeast(0), PREVIEW_GATE_CONTIG_BYTES * if (fileSize >= (2L shl 30)) 2 else 1)
+
+/** 只沿顶层 box 边界前进。允许 moov 内容超出探测区，但必须有完整合法的头。 */
+internal fun hasFastStartMoov(headBytes: ByteArray): Boolean {
+  val buf = java.nio.ByteBuffer.wrap(headBytes)
+  while (buf.remaining() >= 8) {
+    val start = buf.position()
+    val size = buf.int.toLong() and 0xffff_ffffL
+    val type = buf.int
+    val length = when (size) {
+      0L -> return type == 0x6d6f6f76 // 延伸到 EOF
+      1L -> if (buf.remaining() >= 8) buf.long else return false
+      else -> size
+    }
+    if (length < buf.position() - start || length > Long.MAX_VALUE - start) return false
+    when (type) {
+      0x6d646174 -> return false // mdat
+      0x6d6f6f76 -> return true // moov
+    }
+    if (length > headBytes.size - start) return false
+    buf.position(start + length.toInt())
+  }
+  return false
+}
+
+internal inline fun gateReady(bytes: Long, threshold: Long, fastStart: Boolean, tailReady: () -> Boolean) =
+  bytes >= threshold && (fastStart || tailReady())

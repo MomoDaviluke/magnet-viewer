@@ -825,7 +825,7 @@ def main():
     win = tail_piece_window(mp4, 16 * 1024)
     assert win and win == list(range(6399 - len(win) + 1, 6400)), win[:3]
     assert win[-1] == 6399 and len(win) <= 128  # 尾部窗口必含末块、有上限
-    assert tail_piece_window(mkv, 16 * 1024) == []  # 非 MP4 家族不补拉
+    assert tail_piece_window(mkv, 16 * 1024) == win
     assert tail_piece_window(mp4, 0) == []
     tiny = TorrentFile(2, "root/a.mp4", 300 * 1024, 0, 0, 18)
     assert tail_piece_window(tiny, 16 * 1024) == list(range(19))  # 小文件=整文件
