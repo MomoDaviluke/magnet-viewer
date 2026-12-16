@@ -135,6 +135,16 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
           }
         }
 
+        override fun onStorageMove(infoHash: String, success: Boolean) {
+          viewModelScope.launch {
+            if (success) {
+              previewController.storageMoved(infoHash)
+              syncFromEngine()
+              postToast("文件已保存到下载目录")
+            } else postToast("搬运失败，继续使用原目录")
+          }
+        }
+
         override fun onStatus(message: String) {
           log("UI 状态：$message")
           _state.update { it.copy(statusText = message) }
@@ -618,7 +628,9 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
       val selected = selectedOverride ?: persistence.get(infoHash)?.selected ?: emptyList()
       val ok =
         withContext(Dispatchers.IO) {
-          runCatching { engine.promoteTask(infoHash, selected.ifEmpty { null }) }.getOrDefault(false)
+          previewController.withPreviewLock {
+            runCatching { engine.promoteTask(infoHash, selected.ifEmpty { null }) }.getOrDefault(false)
+          }
         }
       if (ok) {
         if (!selectedOverride.isNullOrEmpty()) {
@@ -627,26 +639,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
           }
         }
         val countHint = if (selectedOverride != null) "已开始下载所选的 ${selectedOverride.size} 个文件" else "已转为完整下载任务"
-        val isFocused = infoHash == currentInfoHash
-        if (isFocused) previewController.resetOnPromote()
-        _state.update { st ->
-          val base =
-            if (isFocused) {
-              st.copy(
-                previewIndex = -1,
-                previewTitle = "",
-                streamUrl = "",
-                previewNote = "",
-                cachePaused = false,
-              )
-            } else {
-              st
-            }
-          base.copy(
-            statusText = countHint,
-            parseOnlyNote = null,
-          )
-        }
+        _state.update { it.copy(statusText = countHint, parseOnlyNote = null) }
         postToast(countHint)
       } else {
         _state.update { it.copy(errorText = "转正失败（任务不存在或句柄不可用）") }
@@ -759,6 +752,21 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   }
 
   fun clearCacheNow() = persistence.clearCacheNow()
+
+  private val progressWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+  fun saveProgress(hash: String, index: Int, position: Long, duration: Long) {
+    if (index < 0 || progressWriter.isShutdown) return
+    progressWriter.execute {
+      runCatching {
+        com.bitseed.magnetviewer.data.PlaybackProgressStore.save(
+          MagnetStorage.cacheRoot(appContext), hash, index, position, duration,
+        )
+      }.onFailure { log("保存播放进度失败：${it.message}") }
+    }
+  }
+
+  suspend fun prewarm(generation: Long, next: TorrentFile) = previewController.prewarm(generation, next)
 
   fun onAppStop() = persistence.onAppStop()
 
@@ -1055,6 +1063,7 @@ class MagnetViewModel(private val appContext: Context, settingsStore: SettingsSt
   }
 
   override fun onCleared() {
+    progressWriter.shutdown()
     runCatching { connectivity?.unregisterNetworkCallback(callback) }
     networkJob?.cancel()
     pollJob?.cancel()

@@ -6,6 +6,7 @@ import com.bitseed.magnetviewer.core.model.IncrementalAvailability
 import com.bitseed.magnetviewer.core.model.PieceMap
 import com.bitseed.magnetviewer.core.model.contiguousBytesOf
 import com.bitseed.magnetviewer.core.sched.DEADLINE_STEP_MS
+import com.bitseed.magnetviewer.core.sched.TAIL_FIRST_EXTS
 import com.bitseed.magnetviewer.core.sched.ascendingPlan
 import com.bitseed.magnetviewer.core.sched.rangePlan
 import com.bitseed.magnetviewer.core.sched.tailEntryPieces
@@ -62,6 +63,9 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
 
   @Volatile
   private var handle: PreviewHandleOps? = null
+  private var subtitleIndices = emptyList<Int>()
+  private var warmedIndex: Int? = null
+  private var raisedPriority = false
 
   @Volatile
   private var file: TorrentFile? = null
@@ -146,13 +150,15 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
    * 优先级取 `Priority.DEFAULT`（= 4）——与桌面 `scheduler.begin` 里 `prio[idx] = 4`
    * 逐位对齐（libtorrent4j 的 4 就是 `Priority.DEFAULT`）。
    */
-  fun begin(h: PreviewHandleOps, target: TorrentFile) {
+  fun begin(h: PreviewHandleOps, target: TorrentFile, subtitles: List<Int> = emptyList()) {
     val guarded = usable(h, "begin") ?: throw IllegalStateException("句柄无效（isValid=false）")
     val pl = guarded.pieceLength()
     if (pl <= 0) throw IllegalStateException("块长非法：$pl")
     val n = guarded.numFiles()
     val prio = Priority.array(Priority.IGNORE, maxOf(1, n))
     if (target.index in 0 until prio.size) prio[target.index] = Priority.DEFAULT
+    for (i in subtitles) if (i in prio.indices && i != target.index) prio[i] = Priority.TOP_PRIORITY
+    if (file != null) safe("begin.clear") { guarded.clearPieceDeadlines() }
     safe("begin.flags") { guarded.unsetUploadMode() }
     safe("begin.auto_managed") { guarded.setAutoManaged() }
     safe("begin.prioritize") { guarded.prioritizeFiles(prio) }
@@ -165,6 +171,8 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
     lock.withLock {
       handle = guarded
       file = target
+      subtitleIndices = subtitles
+      warmedIndex = null
       pieceLength = pl
       paused = false
       released = false
@@ -195,17 +203,13 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
    *
    * @return true = 目标已切换（或本来就是它）；false = 句柄不可用（什么都没做）
    */
-  fun switchTarget(h: PreviewHandleOps, target: TorrentFile): Boolean {
+  fun switchTarget(h: PreviewHandleOps, target: TorrentFile, subtitles: List<Int> = emptyList()): Boolean {
     val cur = file
     if (cur != null && cur.index == target.index && cur.path == target.path) {
       logcat("switch: 同一目标（${target.name}），复用现有预约（不重建窗口）")
       return true
     }
     val guarded = usable(h, "switch.clear_old") ?: return false
-    if (cur != null) {
-      safe("switch.clear_old.deadlines") { guarded.clearPieceDeadlines() }
-      logcat("switch: 已清旧目标 ${cur.name} 的全部 deadline（旧预约不再抢带宽）")
-    }
     // 旧锚点/尾窗先复位（begin 会按新文件重建；不复位则残留旧文件的窗口判定）。
     // plan/11 R-3：复位在锁内、`begin()` 在**锁外**——虽然 ReentrantLock **可重入**
     // （同线程嵌套取锁不死锁，初版注释写反了，复审指出），但拆成两段锁能与桌面
@@ -219,7 +223,7 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
       paused = false
       released = false
     }
-    begin(guarded, target)
+    begin(guarded, target, subtitles)
     logcat("switch: 预览目标已切到 ${target.name}（窗口已按新文件重建）")
     return true
   }
@@ -274,6 +278,8 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
       val n = usable(h, "resume.num_files")?.numFiles() ?: 0
       val prio = Priority.array(Priority.IGNORE, maxOf(1, n))
       if (f.index in 0 until prio.size) prio[f.index] = Priority.DEFAULT
+      for (i in subtitleIndices) if (i in prio.indices && i != f.index) prio[i] = Priority.TOP_PRIORITY
+      warmedIndex?.takeIf { it in prio.indices }?.let { prio[it] = Priority.LOW }
       safe("resume.flags") { h.unsetUploadMode() }
       safe("resume.auto_managed") { h.setAutoManaged() }
       safe("resume.prioritize") { h.prioritizeFiles(prio) }
@@ -306,6 +312,10 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
     lock.withLock {
       val h = usable(handle, "stop")
       if (h != null) {
+        warmedIndex?.let { i ->
+          if (releaseOnly && raisedPriority && h.filePriority(i) == Priority.LOW) h.setFilePriority(i, Priority.IGNORE)
+        }
+        warmedIndex = null
         safe("stop.clear_deadlines") { h.clearPieceDeadlines() }
         if (!releaseOnly) {
           val n = usable(h, "stop.num_files")?.numFiles() ?: 0
@@ -502,6 +512,20 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
   @Volatile
   private var view: PieceView? = null
 
+  fun prewarm(next: TorrentFile): Boolean = lock.withLock {
+    val h = usable(handle, "prewarm") ?: return false
+    val current = file ?: return false
+    if (paused || released || next.index == current.index || next.index !in 0 until h.numFiles()) return false
+    if (warmedIndex != null) return warmedIndex == next.index
+    raisedPriority = h.filePriority(next.index) == Priority.IGNORE
+    if (raisedPriority) h.setFilePriority(next.index, Priority.LOW)
+    for (piece in prewarmPieces(next, pieceLength)) {
+      if (piece !in current.startPiece..current.endPiece) h.setPieceDeadline(piece, 15_000)
+    }
+    warmedIndex = next.index
+    true
+  }
+
   fun bufferedSegments(): List<Pair<Float, Float>> {
     val f = file ?: return emptyList()
     val h = usable(handle, "segments") ?: return emptyList()
@@ -599,5 +623,17 @@ class PreviewScheduler(private val log: (String) -> Unit = {}) {
 
   companion object {
     private const val TAG = "MagnetViewer"
+  }
+}
+
+/** 按文件在种子中的真实偏移计算首尾各 2 MiB，短片去重。 */
+internal fun prewarmPieces(file: TorrentFile, pieceLength: Int): Set<Int> {
+  if (pieceLength <= 0 || file.size <= 0 || file.offset < 0 || file.size > Long.MAX_VALUE - file.offset) return emptySet()
+  val bytes = minOf(file.size, 2L * 1024 * 1024)
+  val headEnd = ((file.offset + bytes - 1) / pieceLength).toInt().coerceAtMost(file.endPiece)
+  val tailStart = ((file.offset + file.size - bytes) / pieceLength).toInt().coerceAtLeast(file.startPiece)
+  return buildSet {
+    addAll(file.startPiece..headEnd)
+    if (file.ext in TAIL_FIRST_EXTS) addAll(tailStart..file.endPiece)
   }
 }

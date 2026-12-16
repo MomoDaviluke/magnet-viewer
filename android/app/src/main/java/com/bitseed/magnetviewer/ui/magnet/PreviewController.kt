@@ -4,6 +4,11 @@ import android.content.Context
 import com.bitseed.magnetviewer.core.PREVIEW_CACHE_HOLD
 import com.bitseed.magnetviewer.core.model.TorrentFile
 import com.bitseed.magnetviewer.core.model.humanSize
+import com.bitseed.magnetviewer.core.model.findMatchingSubtitles
+import com.bitseed.magnetviewer.core.model.sortedVideoEpisodes
+import com.bitseed.magnetviewer.core.model.subtitleMime
+import com.bitseed.magnetviewer.data.MagnetStorage
+import com.bitseed.magnetviewer.data.PlaybackProgressStore
 import com.bitseed.magnetviewer.core.states.STATE_DOWNLOADING
 import com.bitseed.magnetviewer.core.states.STATE_PAUSED
 import com.bitseed.magnetviewer.data.FileExport
@@ -62,6 +67,18 @@ internal class PreviewController(
   @Volatile private var server: StreamServer? = null
   @Volatile private var serverRoot: File? = null
   private var previewJob: Job? = null
+  private var candidates = emptyList<TorrentFile>()
+
+  private fun readySubtitles(srv: StreamServer, files: List<TorrentFile>): List<LocalSubtitle> {
+    if (files.isEmpty()) return emptyList()
+    val complete = engine.fileReadings().filter { it.complete }.mapTo(hashSetOf()) { it.index }
+    return files.mapNotNull { file ->
+      if (file.index !in complete) return@mapNotNull null
+      val path = srv.resolvePath(java.net.URI(srv.urlFor(file.path)).rawPath) ?: return@mapNotNull null
+      if (!File(path).isFile) return@mapNotNull null
+      LocalSubtitle(path, file.name, subtitleMime(file.ext) ?: return@mapNotNull null)
+    }
+  }
 
   /** 最近一次尝试预览的文件下标（-1 = 没有）；[retryPreview] 用它重试同一文件（D-01）。 */
   @Volatile private var lastPreviewFileIndex: Int = -1
@@ -77,11 +94,19 @@ internal class PreviewController(
       return
     }
     previewJob?.cancel()
+    val files = currentFilesProvider()
+    val hash = state.value.infoHash
     previewJob =
       scope.launch {
+        candidates = findMatchingSubtitles(file, files)
+        val episodes = sortedVideoEpisodes(files)
         state.update {
           it.copy(
             previewIndex = file.index,
+            playbackGeneration = it.playbackGeneration + 1,
+            episodes = episodes,
+            subtitles = emptyList(),
+            resumePoint = null,
             previewTitle = file.name,
             previewFailed = false,
             previewNote = "正在预约索引块与头部数据…",
@@ -161,7 +186,20 @@ internal class PreviewController(
           stopEngineAndServerLocked(wantStopService = false)
           return@launch
         }
-        state.update { it.copy(previewNote = "索引块就绪，开始播放", streamUrl = url, previewFailed = false) }
+        engineMutex.withLock {
+          val current = server ?: return@launch
+          val filesToCheck = candidates
+          val (subs, saved) = withContext(Dispatchers.IO) {
+            val point = runCatching {
+              PlaybackProgressStore.load(MagnetStorage.cacheRoot(appContext), hash, file.index)
+            }.onFailure { log("读取播放进度失败：${it.message}") }.getOrNull()
+            readySubtitles(current, filesToCheck) to point
+          }
+          state.update {
+            it.copy(previewNote = "索引块就绪，开始播放", streamUrl = current.urlFor(file.path),
+              previewFailed = false, subtitles = subs, resumePoint = saved)
+          }
+        }
       }
   }
 
@@ -253,6 +291,9 @@ internal class PreviewController(
       it.copy(
         previewIndex = -1,
         playerPaused = false,
+        episodes = emptyList(),
+        resumePoint = null,
+        subtitles = emptyList(),
         bufferedSegments = emptyList(),
         previewFailed = false,
         previewTitle = "",
@@ -282,11 +323,26 @@ internal class PreviewController(
     scope.launch { stopEngineAndServerLocked(wantStopService) }
   }
 
-  /** 任务转正换目录时调用：取消在途预览并关闭按旧根创建的流服务，下次预览按新目录重建。 */
-  fun resetOnPromote() {
-    previewJob?.cancel()
-    previewJob = null
-    scope.launch { closeServerOnIo() }
+  suspend fun storageMoved(hash: String) {
+    engineMutex.withLock {
+      val st = state.value
+      if (st.infoHash != hash || engine.infoHash() != hash || st.previewIndex < 0) return
+      val file = st.episodes.firstOrNull { it.index == st.previewIndex } ?: return
+      val root = engine.previewRoot() ?: return
+      val srv = ensureServerForRoot(root)
+      if (st.streamUrl.isEmpty()) return // 门控仍在运行，放行时使用最新服务
+      val files = candidates
+      val subs = withContext(Dispatchers.IO) { readySubtitles(srv, files) }
+      state.update {
+        it.replaceStream(st.playbackKey, srv.urlFor(file.path), subs)
+      }
+    }
+  }
+
+  suspend fun prewarm(generation: Long, next: TorrentFile): Boolean = engineMutex.withLock {
+    val st = state.value
+    if (st.playbackGeneration != generation || st.streamUrl.isEmpty() || st.infoHash != engine.infoHash()) return false
+    withContext(Dispatchers.IO) { engine.prewarmNextEpisode(next) }
   }
 
   /** 任务被移除时调用：清理在途预览、旧流服务与残留重试下标。 */
@@ -299,15 +355,15 @@ internal class PreviewController(
 
   /** 拖动结束：比例 → 字节偏移，交给引擎 `previewSeek(byteOffset)`。 */
   fun previewSeek(fraction: Float, positionMs: Long) {
-    val url = state.value.streamUrl
+    val before = state.value
     scope.launch {
       engineMutex.withLock {
-        if (url.isEmpty() || state.value.streamUrl != url) return@launch
+        if (before.streamUrl.isEmpty() || state.value.playbackKey != before.playbackKey) return@launch
         val size = engine.previewFileSize()
         if (size <= 0) return@launch
         val target = byteTarget(size, fraction)
         withContext(Dispatchers.IO) { engine.previewSeek(target) }
-        if (state.value.streamUrl == url) state.update {
+        if (state.value.playbackKey == before.playbackKey) state.update {
           it.copy(seekFraction = fraction, seekByte = target, seekSeq = it.seekSeq + 1, seekMs = positionMs)
         }
       }
@@ -336,7 +392,13 @@ internal class PreviewController(
    * 仅当整个会话已停止（`sessionStopped`）返回 `true` 终止全局轮询；单任务句柄失效不杀其他任务轮询。
    */
   suspend fun pollTick(): Boolean {
-    val index = state.value.previewIndex
+    val before = state.value
+    val index = before.previewIndex
+    val srv = server
+    val pending = candidates
+    val subs = if (srv != null && before.streamUrl.isNotEmpty() && before.subtitles.size < pending.size) {
+      withContext(Dispatchers.IO) { readySubtitles(srv, pending) }
+    } else null
     val previewing = index >= 0
     val reading =
       withContext(Dispatchers.IO) {
@@ -354,7 +416,7 @@ internal class PreviewController(
     val status = reading.status
     val line = status.line
     state.update { cur ->
-      if (cur.previewIndex != index) return@update cur
+      if (cur.previewIndex != index || cur.playbackGeneration != before.playbackGeneration) return@update cur
       val previewText =
         if (cur.previewIndex >= 0 && cur.playerPaused && !reading.cachePaused) {
           pausedBufferLabel(reading.percent.toFloat(), status.downloadRateKbps)
@@ -384,6 +446,7 @@ internal class PreviewController(
         downloadRateKbps = status.downloadRateKbps,
         peerCount = status.peers,
         bufferedSegments = reading.segments,
+        subtitles = if (cur.streamUrl == before.streamUrl && subs != null && subs.size > cur.subtitles.size) subs else cur.subtitles,
         cacheMode = reading.mode,
       )
     }
@@ -428,7 +491,6 @@ internal class PreviewController(
         if (server != null && serverRoot == root) server else null
       }
     if (existing != null) return existing
-    closeServerOnIo()
     return withContext(Dispatchers.IO) {
       val created = StreamServer(listOf(root), engine.pieceSource())
       try {
@@ -437,10 +499,13 @@ internal class PreviewController(
           runCatching { created.close() }
           throw CancellationException("预览已取消，已回收新建流服务")
         }
-        synchronized(serverLock) {
+        val previous = synchronized(serverLock) {
+          val old = server
           server = created
           serverRoot = root
+          old
         }
+        runCatching { previous?.close() }
         created
       } catch (e: Throwable) {
         runCatching { created.close() }

@@ -58,6 +58,9 @@ interface PreviewHandleOps {
   /** `prioritizeFiles(priorities)`（数组长度应等于文件数；越界由调用方夹取）。 */
   fun prioritizeFiles(priorities: Array<Priority>)
 
+  fun filePriority(index: Int): Priority = Priority.IGNORE
+  fun setFilePriority(index: Int, priority: Priority) {}
+
   fun setPieceDeadline(piece: Int, deadlineMs: Int)
 
   fun clearPieceDeadlines()
@@ -249,6 +252,11 @@ class TorrentHandleOps(private val handle: TorrentHandle) : PreviewHandleOps, Tr
   override fun resume() = guarded("resume") { it.resume() }
 
   override fun pause() = guarded("pause") { it.pause() }
+
+  override fun filePriority(index: Int): Priority =
+    guardedValue("filePriority", Priority.IGNORE) { it.filePriority(index) }
+
+  override fun setFilePriority(index: Int, priority: Priority) = guarded("filePriority") { it.filePriority(index, priority) }
 
   override fun prioritizeFiles(priorities: Array<Priority>) = guarded("prioritizeFiles") { it.prioritizeFiles(priorities) }
 

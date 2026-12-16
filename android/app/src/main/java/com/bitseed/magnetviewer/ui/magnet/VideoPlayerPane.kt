@@ -96,8 +96,8 @@ private fun PlayerOverlay(
       delay(250)
     }
   }
-  LaunchedEffect(visible, interaction, dragging != null, locked, session) {
-    if (visible && dragging == null && !locked) {
+  LaunchedEffect(visible, interaction, dragging != null, locked, session, session.selectionPanel) {
+    if (visible && dragging == null && !locked && session.selectionPanel.isEmpty()) {
       delay(4000)
       visible = false
     }
@@ -125,7 +125,9 @@ private fun PlayerOverlay(
       state.playerPaused -> pausedBufferLabel(state.bufferPercent, state.downloadRateKbps)
       else -> ""
     }
-    if (hud.isNotEmpty() && !locked) {
+    val notice = !session.error && (session.countdown > 0 || session.resumedAt > 0 ||
+      (session.unsupportedAudio && !session.dismissedAudio && !session.isBuffering))
+    if (hud.isNotEmpty() && !locked && !notice) {
       val failed = session.error && session.attempt > 3 && !state.cachePaused
       val loading = !failed && feedback.isEmpty() && !state.cachePaused &&
         (session.error || session.isBuffering || state.streamUrl.isEmpty())
@@ -144,6 +146,12 @@ private fun PlayerOverlay(
         }
       }
     }
+    if (!locked && notice) {
+      Row(Modifier.align(Alignment.Center).padding(bottom = if (!full && visible) 44.dp else 0.dp).background(Color(0xED12171D), capsule).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        PlaybackNotice(session, state, actions)
+      }
+    }
     if (boost && !locked) Label("2.0x 倍速播放中 >>>", Modifier.align(Alignment.TopCenter).padding(top = 48.dp)
       .background(shade, capsule).padding(8.dp))
     if (locked) {
@@ -157,6 +165,7 @@ private fun PlayerOverlay(
         ) {
           Control(AppIcons.ArrowBack, "返回", if (full) fullscreen else actions.stop)
           Label(state.previewTitle, Modifier.weight(1f))
+          Label("小窗", Modifier.clickable(enabled = state.streamUrl.isNotEmpty(), onClick = actions.pip).padding(5.dp))
           Label(speed, Modifier.background(shade, capsule).padding(5.dp))
           Label("${session.speed}x", Modifier.clickable { interaction++; actions.cycleSpeed() }.padding(7.dp))
           Label(modes[session.aspect], Modifier.clickable {
@@ -174,6 +183,14 @@ private fun PlayerOverlay(
       }
       AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
         Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, shade))).padding(horizontal = 6.dp)) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PlaybackOptions(session, state, actions) { interaction++ }
+            Spacer(Modifier.weight(1f))
+            Label(if (state.cachePaused) "继续缓存" else "暂停缓存", Modifier.clickable {
+              interaction++
+              if (state.cachePaused) actions.resumeCache() else actions.pauseCache()
+            }.padding(5.dp))
+          }
           SegmentedSeekBar(
             if (duration > 0) shown.toFloat() / duration else 0f, state.bufferedSegments, duration > 0,
             { preview((it * duration).toLong()) }, { dragging?.let(::seek); preview(null) },
@@ -183,10 +200,6 @@ private fun PlayerOverlay(
             Label("−10s", Modifier.clickable { seek(position - 10_000) }.padding(6.dp))
             Label("+15s", Modifier.clickable { seek(position + 15_000) }.padding(6.dp))
             Label("${timeLabel(shown)} / ${timeLabel(duration)}", Modifier.weight(1f))
-            Label(if (state.cachePaused) "继续缓存" else "暂停缓存", Modifier.clickable {
-              interaction++
-              if (state.cachePaused) actions.resumeCache() else actions.pauseCache()
-            }.padding(5.dp))
             Control(if (full) AppIcons.FullscreenExit else AppIcons.Fullscreen, "切换全屏", fullscreen)
           }
         }
@@ -196,7 +209,7 @@ private fun PlayerOverlay(
 }
 
 @Composable
-private fun Label(text: String, modifier: Modifier = Modifier) {
+internal fun Label(text: String, modifier: Modifier = Modifier) {
   Text(text, modifier, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -231,10 +244,13 @@ private fun SegmentedSeekBar(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun StreamPlayerSurface(session: StreamSession) {
+internal fun StreamPlayerSurface(session: StreamSession) {
   AndroidView(
     modifier = Modifier.fillMaxSize(),
-    factory = { context -> PlayerView(context).apply { useController = false } },
+    factory = { context -> PlayerView(context).apply {
+      useController = false
+      setKeepContentOnPlayerReset(true)
+    } },
     update = { view ->
       if (view.player !== session.player) view.player = session.player
       view.resizeMode = when (session.aspect) {

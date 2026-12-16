@@ -48,6 +48,19 @@ object IncomingLinkBus {
 }
 
 class MainActivity : ComponentActivity() {
+  val inPip = androidx.compose.runtime.mutableStateOf(false)
+
+  fun enterVideoPip(): Boolean = runCatching {
+    val params = android.app.PictureInPictureParams.Builder()
+      .setAspectRatio(android.util.Rational(16, 9)).build()
+    enterPictureInPictureMode(params)
+  }.getOrDefault(false)
+
+  override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    inPip.value = isInPictureInPictureMode
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     // 仅在冷启动且非「从最近任务栏恢复」时派发外部链接，防止重放旧磁力链/种子

@@ -7,6 +7,7 @@ import com.bitseed.magnetviewer.core.PREVIEW_CACHE_HOLD
 import com.bitseed.magnetviewer.core.model.ParseResult
 import com.bitseed.magnetviewer.core.model.PieceMap
 import com.bitseed.magnetviewer.core.model.TorrentFile
+import com.bitseed.magnetviewer.core.model.findMatchingSubtitles
 import com.bitseed.magnetviewer.core.model.safeRelPath
 import com.bitseed.magnetviewer.core.normalizePreviewCacheMode
 import com.bitseed.magnetviewer.core.states.METADATA_TIMEOUT_SECONDS
@@ -237,6 +238,8 @@ class BtEngine(private val listener: Listener) : EngineControl {
 
   /** 引擎 → 宿主（ViewModel）的事件回调；回调可能来自 libtorrent 告警线程。 */
   interface Listener {
+    fun onStorageMove(infoHash: String, success: Boolean) {}
+
     /**
      * 元数据就绪：清单已解析（「只解析」任务会按 upload_mode + 暂停收回，不下载本体）。
      *
@@ -384,14 +387,24 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /** 哈希别名 → 主键（混合种子自报 v2 截断哈希时用它把告警路由回正确任务）。 */
   private val taskAliases = HashMap<String, String>()
 
-  /**
-   * 转正在途：info_hash → **搬运前的**源目录（`.preview/<ih>`）。
-   *
-   * 为什么要有它：`promoteTask` 一发出 `moveStorage` 就把 `t.saveDir` 改成了目标目录，
-   * 等 `storage_moved` 告警回来时已经问不到「原来在哪」。H-02 要靠它把搬运后**已空**的
-   * 源目录清掉（非空则保留）。
-   */
-  private val pendingMoveSources = java.util.concurrent.ConcurrentHashMap<String, File>()
+  /** 搬运告警确认前保留原目录，仅对同一任务实例接管。 */
+  private data class PendingMove(val task: EngineTask, val source: File?, val target: File)
+  private val pendingMoves = java.util.concurrent.ConcurrentHashMap<String, PendingMove>()
+
+  private fun finishMove(handle: TorrentHandle?, success: Boolean): File? {
+    val key = taskKeyOfAlertHandle(handle)
+    val move = pendingMoves.remove(key) ?: return null
+    synchronized(taskLock) {
+      if (taskOf(key) !== move.task) return null
+      if (success) {
+        move.task.saveDir = move.target
+        if (currentInfoHash == key) saveDir = move.target
+      }
+    }
+    listener.onStorageMove(key, success)
+    return move.source
+  }
+
   // plan/11 第 4 项（taskSeq 撞号）：原为普通 var，`tempTaskKey()`（未同步）与
   // `registerTask/taskForUpdate`（taskLock 内）并发自增会撞号 ⇒ 改原子计数器。
   private val taskSeq = java.util.concurrent.atomic.AtomicInteger(0)
@@ -1346,15 +1359,16 @@ class BtEngine(private val listener: Listener) : EngineControl {
         val p = moved?.storagePath() ?: "?"
         log("转正搬运完成（storage_moved）：目录=$p")
         // H-02：搬运后把**已空**的源目录清掉（非空保留）
-        val key = taskKeyOfAlertHandle(moved?.handle()).ifEmpty { currentInfoHash }
-        val src = pendingMoveSources.remove(key) ?: pendingMoveSources.remove(key.trim().lowercase())
+        val src = finishMove(moved?.handle(), true)
         val cleanup = cleanupEmptySourceDir(src)
         if (cleanup.note.isNotEmpty()) log("转正空目录清理：${cleanup.note}")
         listener.onStatus("转正搬运完成：$p" + if (cleanup.removed) "（已清理空的预览目录）" else "")
         publishActivity()
       }
       AlertType.STORAGE_MOVED_FAILED -> {
-        val err = (a as? StorageMovedFailedAlert)?.error()
+        val failed = a as? StorageMovedFailedAlert
+        finishMove(failed?.handle(), false)
+        val err = failed?.error()
         val msg = "转正搬运失败（storage_moved_failed）：" + (err?.getMessage() ?: "未知原因")
         log(msg)
         listener.onStatus(msg)
@@ -2447,7 +2461,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
    * **转正**：把任务目录 `.preview/<ih>` 转成 `<cache>/downloads/<ih>` 并继续下载该文件
    * （桌面 D10「沿用已下载分块、零额外下载」+ 本任务书的落盘要求）。
    *
-   * 步骤：停预览（若在预览）→ `moveStorage`（异步，落盘由 libtorrent 搬）→ 解 upload_mode →
+   * 步骤：保留预览 → `moveStorage`（异步，落盘由 libtorrent 搬）→ 解 upload_mode →
    * 按选中文件置优先级 → auto_managed → resume。搬运完成有 `storage_moved_alert` 回执。
    */
   fun promoteTask(infoHash: String, selectedFiles: List<String>? = null): Boolean {
@@ -2477,42 +2491,40 @@ class BtEngine(private val listener: Listener) : EngineControl {
       listener.onStatus("转正失败：无法创建目录 ${toDir.path}")
       return false
     }
-    // 正在预览它：先停预览（搬运期间不对同一批文件读写）
-    if (t.infoHash == currentInfoHash) {
-      try {
-        scheduler.stop()
-      } catch (e: Throwable) {
-        log("转正停预览异常：" + (e.message ?: e.javaClass.simpleName))
-      }
-      previewFile = null
-    }
+    val streaming = t.infoHash == currentInfoHash && scheduler.active && !scheduler.released && previewFile?.isVideo == true
     try {
       if (!plan.alreadyPromoted) {
-        h.pause()
-        // 记下源目录：搬运完成后要据此清理**已空**的 .preview/<ih>（H-02）
-        plan.fromDir?.let { pendingMoveSources[t.infoHash] = it }
+        val move = PendingMove(t, plan.fromDir, toDir)
+        if (pendingMoves.putIfAbsent(t.infoHash, move) != null) return false
+        if (!streaming) h.pause()
         h.moveStorage(toDir.path)
         log("转正：moveStorage 已下发 ${plan.fromDir?.path} → ${toDir.path}（异步搬运，等 storage_moved 告警）")
       } else {
         log("转正：任务已在 downloads/（幂等，不重复搬运）")
       }
     } catch (e: Throwable) {
+      pendingMoves.remove(t.infoHash)
       log("转正失败（moveStorage 异常）：" + (e.message ?: e.javaClass.simpleName))
       listener.onStatus("转正失败：" + (e.message ?: e.javaClass.simpleName))
       return false
     }
     synchronized(taskLock) {
       t.download = true
-      t.saveDir = toDir
+      if (plan.alreadyPromoted) t.saveDir = toDir
       t.selected = selected
       t.state = STATE_DOWNLOADING
       t.error = ""
     }
     // 继续下载「该文件」（selected 为空 = 全部非 pad 文件）
-    if (!activateTask(t, selected)) return false
+    val activeSelection = if (streaming) selected + listOfNotNull(previewFile?.path) else selected
+    if (streaming && scheduler.paused) scheduler.resume()
+    if (!activateTask(t, activeSelection)) return false
+    if (streaming) {
+      previewFile?.let { video -> subtitleIndices(video).forEach { TorrentHandleOps(h).setFilePriority(it, Priority.TOP_PRIORITY) } }
+    }
     requestResumeDataFor(t, "转正")
     listener.onTaskStateChanged(t.infoHash, STATE_DOWNLOADING)
-    listener.onStatus("已转正：数据目录 → ${toDir.path}（继续下载 ${selected.size} 个文件）")
+    listener.onStatus("已启动下载：数据目录 → ${toDir.path}（继续下载 ${selected.size} 个文件）")
     publishActivity()
     return true
   }
@@ -2604,6 +2616,7 @@ class BtEngine(private val listener: Listener) : EngineControl {
     }
     val outcome = if (root != null) applyRemoveTask(plan, root) else RemoveOutcome(note = plan.note)
     synchronized(taskLock) {
+      pendingMoves.remove(t.infoHash)
       taskMap.remove(t.infoHash)
       taskAliases.entries.removeAll { it.value == t.infoHash }
     }
@@ -2665,6 +2678,12 @@ class BtEngine(private val listener: Listener) : EngineControl {
   /** 当前预览文件所在目录（流服务根目录）。 */
   fun previewRoot(): File? = saveDir
 
+  private fun subtitleIndices(file: TorrentFile) =
+    findMatchingSubtitles(file, currentResult?.files.orEmpty()).map { it.index }
+
+  fun prewarmNextEpisode(nextFile: TorrentFile): Boolean =
+    scheduler.active && scheduler.prewarm(nextFile)
+
   /** 开始预览某个文件（只下这一个文件的分块；尾部 moov 优先 + 顺序 + 递增 deadline）。 */
   fun beginPreview(file: TorrentFile): Boolean {
     val h = currentHandle ?: return false
@@ -2675,9 +2694,9 @@ class BtEngine(private val listener: Listener) : EngineControl {
       return false
     }
     return try {
-      scheduler.begin(TorrentHandleOps(h), file)
+      scheduler.begin(TorrentHandleOps(h), file, subtitleIndices(file))
       markPreviewTarget(file)
-      listener.onStatus("预览开始：${file.name}（只下这一个文件的分块）")
+      listener.onStatus("预览开始：${file.name}")
       true
     } catch (e: Throwable) {
       log("预览启动失败：" + (e.message ?: e.javaClass.simpleName))
@@ -2705,14 +2724,14 @@ class BtEngine(private val listener: Listener) : EngineControl {
       return false
     }
     return try {
-      val ok = scheduler.switchTarget(TorrentHandleOps(h), file)
+      val ok = scheduler.switchTarget(TorrentHandleOps(h), file, subtitleIndices(file))
       if (!ok) {
         log("切换预览目标失败：调度器拒绝（句柄不可用）")
         listener.onStatus("切换预览目标失败：句柄不可用")
         return false
       }
       markPreviewTarget(file)
-      listener.onStatus("预览目标已切换：${file.name}（只下这一个文件的分块）")
+      listener.onStatus("预览目标已切换：${file.name}")
       true
     } catch (e: Throwable) {
       log("切换预览目标失败：" + (e.message ?: e.javaClass.simpleName))

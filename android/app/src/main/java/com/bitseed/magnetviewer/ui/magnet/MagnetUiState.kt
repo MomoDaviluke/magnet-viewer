@@ -67,6 +67,10 @@ data class MagnetUiState(
   val bufferPercent: Float = 0f,
   val bufferText: String = "",
   val streamUrl: String = "",
+  val playbackGeneration: Long = 0,
+  val episodes: List<com.bitseed.magnetviewer.core.model.TorrentFile> = emptyList(),
+  val subtitles: List<LocalSubtitle> = emptyList(),
+  val resumePoint: com.bitseed.magnetviewer.data.PlaybackProgress? = null,
   /** 预览是否处于「暂停（冻结）」态（hold 语义；缓冲读数应当不动）。 */
   val cachePaused: Boolean = false,
   val playerPaused: Boolean = false,

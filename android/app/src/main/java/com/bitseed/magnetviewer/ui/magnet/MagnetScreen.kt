@@ -225,8 +225,13 @@ fun MagnetScreen(
   }
 
   // 顶层共享 ExoPlayer：跨竖屏/横屏/画廊存活，绝不因切换路由误杀播放器
-  val stream = rememberStreamExoPlayer(state, playbackSpeed, viewModel::onStreamRecover)
+  val stream = rememberStreamExoPlayer(state, playbackSpeed, viewModel)
+  val host = activity as? com.bitseed.magnetviewer.MainActivity
   val controls = PlaybackActions(
+    episode = viewModel::preview,
+    pip = {
+      if (host?.enterVideoPip() != true) android.widget.Toast.makeText(ctx, "当前设备不支持小窗或未授权", android.widget.Toast.LENGTH_SHORT).show()
+    },
     toggle = viewModel::togglePlayback,
     pauseCache = viewModel::pausePreview,
     resumeCache = viewModel::resumePreview,
@@ -259,6 +264,11 @@ fun MagnetScreen(
       controller.show(WindowInsetsCompat.Type.systemBars())
     }
     onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+  }
+
+  if (host?.inPip?.value == true) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) { StreamPlayerSurface(stream) }
+    return
   }
 
   // 系统返回键分级退场（全屏 BackHandler 位于 NavDisplay 之后的 if (inFullscreen) 块内，确保 LIFO 最高优先级）

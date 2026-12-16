@@ -77,6 +77,13 @@ class PreviewControlTest {
       calls += "prioritizeFiles(" + priorities.joinToString(",") { it.name } + ")"
     }
 
+    var warmPriority = Priority.IGNORE
+    override fun filePriority(index: Int) = warmPriority
+    override fun setFilePriority(index: Int, priority: Priority) {
+      calls += "filePriority($index,$priority)"
+      warmPriority = priority
+    }
+
     override fun setPieceDeadline(piece: Int, deadlineMs: Int) {
       calls += "setPieceDeadline($piece,$deadlineMs)"
     }
@@ -266,6 +273,50 @@ class PreviewControlTest {
   }
 
   // ------------------------------------------------------------ seek：先 clear 再重建
+
+  @Test
+  fun subtitlePrioritySurvivesPauseAndSwitch() {
+    val ops = FakeHandleOps(numFiles = 3)
+    val sched = PreviewScheduler()
+    sched.begin(ops, file(), listOf(1, 0, 7))
+    assertTrue(ops.calls.contains("prioritizeFiles(DEFAULT,TOP_PRIORITY,IGNORE)"))
+    ops.calls.clear()
+    sched.pause()
+    sched.resume()
+    assertTrue(ops.calls.contains("prioritizeFiles(DEFAULT,TOP_PRIORITY,IGNORE)"))
+    sched.switchTarget(ops, file().copy(index = 2), listOf(1))
+    assertTrue(ops.calls.contains("prioritizeFiles(IGNORE,TOP_PRIORITY,DEFAULT)"))
+  }
+
+  @Test
+  fun prewarmIsIdempotentAndReleasedWithPreview() {
+    val mb = 1024 * 1024
+    val ops = FakeHandleOps(pieceLength = mb, numFiles = 3)
+    val sched = PreviewScheduler()
+    val next = TorrentFile(1, "next.mkv", 10L * mb, 5L * mb, 5, 14)
+    sched.begin(ops, file())
+    ops.calls.clear()
+    assertTrue(sched.prewarm(next))
+    assertTrue(sched.prewarm(next))
+    assertEquals(1, ops.calls.count { it == "filePriority(1,LOW)" })
+    assertEquals(listOf(5, 6, 13, 14).map { "setPieceDeadline($it,15000)" },
+      ops.calls.filter { it.startsWith("setPieceDeadline") })
+    assertEquals(file(), sched.previewFile)
+    assertFalse(ops.calls.contains("clearPieceDeadlines"))
+    sched.stop(releaseOnly = true)
+    assertEquals(Priority.IGNORE, ops.warmPriority)
+    assertFalse(sched.prewarm(next))
+  }
+
+  @Test
+  fun prewarmRespectsOffsetFamilyAndShortFiles() {
+    val mb = 1024 * 1024
+    val file = TorrentFile(2, "clip.ts", 10L * mb, 5L * mb + 1, 5, 15)
+    assertEquals(setOf(5, 6, 7), prewarmPieces(file, mb))
+    assertEquals(setOf(5, 6, 7, 13, 14, 15), prewarmPieces(file.copy(path = "clip.avi"), mb))
+    assertEquals(setOf(5), prewarmPieces(file.copy(size = 88, endPiece = 5, path = "tiny.mp4"), mb))
+    assertTrue(prewarmPieces(file, 0).isEmpty())
+  }
 
   @Test
   fun scrubOnlyAddsDeadlinesAndDoesNotMovePlaybackAnchor() {

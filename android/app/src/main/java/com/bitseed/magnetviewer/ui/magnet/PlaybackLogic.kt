@@ -41,3 +41,29 @@ internal fun pausedBufferLabel(progress: Float, kbps: Int) =
   "已暂停播放 · 后台缓冲中 ${(progress * 100).toInt()}% · ${speedLabel(kbps)}"
 
 internal fun shouldPrefetch(last: Long, now: Long) = now - last >= 250
+
+data class LocalSubtitle(val path: String, val label: String, val mime: String)
+
+internal fun hasUnsupportedAudioTrack(videoSupported: Boolean, audio: List<Boolean>) =
+  videoSupported && audio.isNotEmpty() && audio.none { it }
+
+internal fun shouldPrewarm(position: Long, duration: Long, buffered: Float): Boolean =
+  buffered >= 0.99f || (duration > 0 && position >= duration * 0.9)
+
+internal fun resumeFraction(position: Long, currentDuration: Long, savedDuration: Long): Float? {
+  val duration = currentDuration.takeIf { it > 0 } ?: savedDuration
+  return if (duration > 0) (position.toDouble() / duration).coerceIn(0.0, 1.0).toFloat() else null
+}
+
+/** 不包含 URL 或字幕。它们变化只替换媒体源，不创建新的播放会话。 */
+internal data class PlaybackKey(val hash: String, val index: Int, val generation: Long)
+
+internal val MagnetUiState.playbackKey: PlaybackKey
+  get() = PlaybackKey(infoHash, previewIndex, playbackGeneration)
+
+internal fun MagnetUiState.replaceStream(
+  expected: PlaybackKey, url: String, files: List<LocalSubtitle>,
+): MagnetUiState =
+  if (playbackKey == expected && previewIndex >= 0 && streamUrl.isNotEmpty())
+    copy(streamUrl = url, subtitles = files)
+  else this
