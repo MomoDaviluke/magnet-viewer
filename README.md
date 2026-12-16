@@ -26,11 +26,11 @@
 
 | 设备 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows 64 位 | [单文件 EXE](https://github.com/MomoDaviluke/magnet-viewer/releases/download/v1.1.1/MagnetViewer-v1.1.1-win64.exe) | 双击启动，无需安装 Python |
-| Windows 64 位 | [便携 ZIP](https://github.com/MomoDaviluke/magnet-viewer/releases/download/v1.1.1/MagnetViewer-win64-portable.zip) | 完整解压，运行目录内的 MagnetViewer.exe |
-| Android 9+ · ARM64 | [安卓 APK](https://github.com/MomoDaviluke/magnet-viewer/releases/download/v1.1.1/MagnetViewer-v1.1.1-android-arm64.apk) | 下载到手机后打开安装 |
+| Windows 64 位 | [单文件 EXE](https://github.com/MomoDaviluke/magnet-viewer/releases/download/v1.2.0/MagnetViewer-v1.2.0-win64.exe) | 双击启动，无需安装 Python |
+| Windows 64 位 | [便携 ZIP](https://github.com/MomoDaviluke/magnet-viewer/releases/download/v1.2.0/MagnetViewer-win64-portable.zip) | 完整解压，运行目录内的 MagnetViewer.exe |
+| Android 9+ · ARM64 | [安卓 APK](https://github.com/MomoDaviluke/magnet-viewer/releases/download/v1.2.0/MagnetViewer-v1.2.0-android-arm64.apk) | 下载到手机后打开安装 |
 
-表中直链固定为 **v1.1.1**。主分支还包含安卓续播、外挂字幕、选轨、画中画和网络诊断等更新，体验这些功能需从源码构建。
+**[v1.2.0 更新说明](https://github.com/MomoDaviluke/magnet-viewer/releases/tag/v1.2.0)**　安卓版新增续播、外挂字幕、选轨和画中画。Windows 版改进了文件被占用时的任务清理。
 
 ## 第一次使用
 
