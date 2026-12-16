@@ -422,8 +422,14 @@ def section_concurrent(ck: ts.Checker) -> None:
 
             f1 = _wait_task_state(mgr, ih1, {STATE_COMPLETED})
             f2 = _wait_task_state(mgr, ih2, {STATE_COMPLETED})
-            d1 = ts.dir_byte_snapshot(os.path.join(mgr.download_dir, ih1))
-            d2 = ts.dir_byte_snapshot(os.path.join(mgr.download_dir, ih2))
+            # 与 §7 一致，完成告警可能早于磁盘可见，两个任务共用超时预算。
+            def disk_sizes():
+                return tuple(ts.dir_byte_snapshot(os.path.join(mgr.download_dir, ih))
+                             for ih in (ih1, ih2))
+
+            expected = (f1["total_size"], f2["total_size"])
+            ts.wait_until(lambda: disk_sizes() == expected, 15, desc="双任务落盘到位")
+            d1, d2 = disk_sizes()
             ck.check(f1["state"] == f2["state"] == STATE_COMPLETED,
                      "两个任务均达 100%")
             # 声明值 = 非 .pad 文件总大小（libtorrent 不把 pad 落盘），
@@ -461,7 +467,8 @@ def section_rate_limit(ck: ts.Checker) -> None:
             ck.check(eff_rate >= limit * 0.3,
                      f"实测速率不至于过低（{human_size(eff_rate)}/s）")
             ck.check(tf["state"] == STATE_COMPLETED, "限速下仍完成下载")
-            ck.check(ts.dir_byte_snapshot(dl) == tf["total_size"],
+            ck.check(ts.wait_until(lambda: ts.dir_byte_snapshot(dl) == tf["total_size"],
+                                   15, desc="限速任务落盘到位"),
                      "限速完成后落盘字节=声明值")
         finally:
             mgr.shutdown()

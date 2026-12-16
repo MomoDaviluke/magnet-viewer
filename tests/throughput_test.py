@@ -242,7 +242,11 @@ def _series_stats(series: list, total: int) -> dict:
         if dt >= 0.5:
             mb = (series[i][1] - series[j][1]) / (1024 * 1024) / dt
             peak = max(peak, mb)
-    return {"peak": peak, "first": first, "done": series[-1][1], "total": total}
+    # 高速回环可能在首个 0.5s 窗口之前完成，按实际全程均速计。
+    elapsed, done = series[-1]
+    if 0 < elapsed < 0.5 and done >= total:
+        peak = done / (1024 * 1024) / elapsed
+    return {"peak": peak, "first": first, "done": done, "total": total}
 
 
 def _seed(ti, parent: str) -> object:
@@ -269,7 +273,7 @@ def _leech_bare(ti, save_dir: str, total: int) -> dict:
     h = ses.add_torrent(atp)
     h.resume()
     h.connect_peer(("127.0.0.1", SEED_PORT))
-    series = []
+    series = [(0.0, 0)]
     t0 = time.perf_counter()
     try:
         while time.perf_counter() - t0 < CASE_TIMEOUT:
@@ -290,7 +294,7 @@ def _leech_app(tpath: str, cache: str, total: int) -> dict:
     mgr.on_metadata = got.append
     mgr.on_error = err.append
     mgr.start()
-    series = []
+    series = [(0.0, 0)]
     t0 = time.perf_counter()
     try:
         mgr.resolve(tpath)
@@ -364,6 +368,12 @@ def main() -> int:
     section_no_throttle(ck)
     section_dht(ck)
     section_bdp(ck)
+    size = 64 * 1024 * 1024
+    short = _series_stats([(0, 0), (0.1, size // 4), (0.4, size)], size)
+    ck.check(short["peak"] == 160 and short["first"] == 0.1,
+             "不足半秒完成时按全程均速计量，首字节时间不变")
+    ck.check(_series_stats([(0, 0), (0.4, size // 2)], size)["peak"] == 0,
+             "不把未完成的短样本当成完整传输")
     section_loopback(ck)
     return ck.report()
 

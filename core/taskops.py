@@ -23,6 +23,7 @@ N×句柄往返降为一次字典拷贝。
 """
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import time
@@ -524,8 +525,30 @@ class TaskOps:
                   or is_within(self.download_dir, ap))
         base = os.path.basename(os.path.normpath(ap)).lower()
         if inside and base == key.lower():
+            # remove_torrent 异步释放文件，Windows 可能暂时拒绝删除。
+            # 重试前确认目录没有被替换，同键任务也没有重新加入。
             try:
-                shutil.rmtree(ap)
+                original = os.stat(ap, follow_symlinks=False)
+                delays = iter((0.05, 0.1, 0.2))
+                while True:
+                    with self.reg.lock:
+                        if key in self.reg.tasks or key in self.reg.torrents:
+                            return
+                    if not os.path.samestat(original, os.stat(ap, follow_symlinks=False)):
+                        return
+                    try:
+                        shutil.rmtree(ap)
+                        return
+                    except OSError as exc:
+                        delay = next(delays, None)
+                        if delay is None or not (
+                            isinstance(exc, (PermissionError, FileNotFoundError))
+                            or exc.errno in (errno.EBUSY, errno.ENOTEMPTY)
+                        ):
+                            raise
+                        time.sleep(delay)
+            except FileNotFoundError:
+                pass
             except OSError as e:   # 删目录失败（占用/权限）只可能 OSError
                 log_warning("fetcher.remove_task.delete", f"{e}")
         else:

@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import shutil
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -414,6 +415,32 @@ def section_remove(ck):
                  "delete_files=True → True")
         ck.check(ses.removed[-1][1] == 1, "选项 1：libtorrent 删文件")
         ck.check(not os.path.isdir(managed), "受管目录名==任务键 → 删除")
+
+        # 模拟 Windows 上 libtorrent 异步释放句柄。
+        os.makedirs(managed)
+        remove_tree = shutil.rmtree
+        attempts = []
+
+        def busy_once(path):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise PermissionError()
+            remove_tree(path)
+
+        with patch("core.taskops.shutil.rmtree", side_effect=busy_once):
+            ops.delete_task_files(task_key, managed)
+            ck.check(not os.path.exists(managed), "受管目录短时占用后重试删除")
+
+        os.makedirs(managed)
+        def readd(path):
+            reg.tasks[task_key] = {"info_hash": task_key, "save_path": path}
+            raise PermissionError()
+
+        with patch("core.taskops.shutil.rmtree", side_effect=readd) as remove:
+            ops.delete_task_files(task_key, managed)
+            ck.check(remove.call_count == 1, "同键任务重新加入后停止删除")
+        reg.tasks.pop(task_key)
+        remove_tree(managed)
 
         # 守卫：目录名不符 → 拒绝（F3 后：非空目录原样保留；空目录收尾见 §K）
         outside = os.path.join(dl, "user-data")
